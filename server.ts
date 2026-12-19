@@ -26,8 +26,40 @@ import { PromotionItem, Encarte, Order, RealtimeEvent, OrderStatus } from "./src
 const app = express();
 const PORT = 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: "100mb" }));
+app.use(express.urlencoded({ limit: "100mb", extended: true }));
 app.use(express.static(path.join(process.cwd(), "public")));
+
+// Endpoint para upload manual de vídeo da tela splash
+app.post("/api/upload/video", async (req: Request, res: Response) => {
+  try {
+    const { videoData, fileName, storeId } = req.body;
+    if (!videoData) {
+      return res.status(400).json({ error: "Dados do vídeo não fornecidos." });
+    }
+
+    const uploadsDir = path.join(process.cwd(), "public", "uploads");
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+
+    const safeStoreId = (storeId || 'loja').replace(/[^a-zA-Z0-9_-]/g, '_');
+    const ext = fileName && fileName.includes('.') ? fileName.split('.').pop() : 'mp4';
+    const targetFileName = `splash_video_${safeStoreId}_${Date.now()}.${ext}`;
+    const filePath = path.join(uploadsDir, targetFileName);
+
+    // Converte base64 (removendo data:video/mp4;base64, se presente)
+    const base64Data = videoData.replace(/^data:video\/[a-z0-9]+;base64,/, "");
+    fs.writeFileSync(filePath, Buffer.from(base64Data, "base64"));
+
+    const publicUrl = `/uploads/${targetFileName}`;
+    console.log(`[Upload] Vídeo salvo com sucesso em ${filePath} -> URL pública: ${publicUrl}`);
+    res.json({ success: true, url: publicUrl });
+  } catch (err: any) {
+    console.error("Erro ao salvar vídeo de upload:", err);
+    res.status(500).json({ error: "Falha ao processar e salvar vídeo no servidor." });
+  }
+});
 
 // Configure Firestore log level to silent to suppress benign idle gRPC stream disconnects
 try {
@@ -743,6 +775,8 @@ app.put("/api/supermarkets/:id/contract", async (req: Request, res: Response) =>
       estado,
       logoUrl,
       splashImageUrl,
+      splashVideoUrl,
+      enableSplashVideo,
       primaryColor,
       secondaryColor,
       tertiaryColor,
@@ -789,6 +823,8 @@ app.put("/api/supermarkets/:id/contract", async (req: Request, res: Response) =>
     if (estado !== undefined) updateData.estado = estado;
     if (logoUrl !== undefined) updateData.logoUrl = logoUrl;
     if (splashImageUrl !== undefined) updateData.splashImageUrl = splashImageUrl;
+    if (splashVideoUrl !== undefined) updateData.splashVideoUrl = splashVideoUrl;
+    if (enableSplashVideo !== undefined) updateData.enableSplashVideo = Boolean(enableSplashVideo);
     if (primaryColor !== undefined) updateData.primaryColor = primaryColor;
     if (secondaryColor !== undefined) updateData.secondaryColor = secondaryColor;
     if (tertiaryColor !== undefined) updateData.tertiaryColor = tertiaryColor;

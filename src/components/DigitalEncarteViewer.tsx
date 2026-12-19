@@ -113,22 +113,27 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
              (selectedSupermarket && (
                promo.supermarketId === selectedSupermarket.uid ||
                promo.supermarketId === selectedSupermarket.supermercadoId ||
-               (promo.supermarketName && selectedSupermarket.nomeFantasia && promo.supermarketName.toLowerCase().trim() === selectedSupermarket.nomeFantasia.toLowerCase().trim())
+               ((promo.supermarketName || '').toLowerCase().trim() === (selectedSupermarket.nomeFantasia || '').toLowerCase().trim())
              )));
       const matchesCategory = selectedCategory === 'all' || promo.category === selectedCategory;
       const matchesSearch =
-        promo.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        promo.description.toLowerCase().includes(searchQuery.toLowerCase());
+        (promo.title || '').toLowerCase().includes((searchQuery || '').toLowerCase()) ||
+        (promo.description || '').toLowerCase().includes((searchQuery || '').toLowerCase());
       return matchesSupermarket && matchesCategory && matchesSearch;
     }).sort((a, b) => {
+      const origA = Number(a.originalPrice || 0);
+      const promA = Number(a.promoPrice || 0);
+      const origB = Number(b.originalPrice || 0);
+      const promB = Number(b.promoPrice || 0);
+
       if (sortBy === 'discount') {
-        const discountA = (a.originalPrice - a.promoPrice) / a.originalPrice;
-        const discountB = (b.originalPrice - b.promoPrice) / b.originalPrice;
+        const discountA = origA > 0 ? (origA - promA) / origA : 0;
+        const discountB = origB > 0 ? (origB - promB) / origB : 0;
         return discountB - discountA;
       }
-      if (sortBy === 'price-asc') return a.promoPrice - b.promoPrice;
-      if (sortBy === 'price-desc') return b.promoPrice - a.promoPrice;
-      return a.title.localeCompare(b.title);
+      if (sortBy === 'price-asc') return promA - promB;
+      if (sortBy === 'price-desc') return promB - promA;
+      return (a.title || '').localeCompare(b.title || '');
     });
   }, [promotions, selectedSupermarketId, selectedSupermarket, selectedCategory, searchQuery, sortBy]);
 
@@ -553,9 +558,11 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 min-h-[400px]">
             <AnimatePresence mode="wait">
               {currentPageItems.map((promo) => {
-                const discountPct = Math.round(
-                  ((promo.originalPrice - promo.promoPrice) / promo.originalPrice) * 100
-                );
+                const origPrice = Number(promo.originalPrice || 0);
+                const promPrice = Number(promo.promoPrice || 0);
+                const discountPct = origPrice > promPrice && origPrice > 0
+                  ? Math.round(((origPrice - promPrice) / origPrice) * 100)
+                  : 0;
                 const countInCart = cartQuantities[promo.id] || 0;
 
                 return (
@@ -608,11 +615,11 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
                       <div className="mt-2 flex items-center justify-between">
                         <div>
                           <span className="text-xs text-slate-400 line-through block">
-                            R$ {promo.originalPrice.toFixed(2)}
+                            R$ {origPrice.toFixed(2)}
                           </span>
                           <span className="text-lg font-black text-emerald-400">
-                            R$ {promo.promoPrice.toFixed(2)}
-                            <span className="text-[10px] text-slate-400 font-normal">/{promo.unit}</span>
+                            R$ {promPrice.toFixed(2)}
+                            <span className="text-[10px] text-slate-400 font-normal">/{promo.unit || 'un'}</span>
                           </span>
                         </div>
 

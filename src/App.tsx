@@ -14,6 +14,7 @@ import { OrderTrackerModal } from './components/OrderTrackerModal';
 import { AIRecipeModal } from './components/AIRecipeModal';
 import { LoginScreen } from './components/LoginScreen';
 import { AdminGeneralDashboard } from './components/AdminGeneralDashboard';
+import { VideoSplashScreen } from './components/VideoSplashScreen';
 import { playNotificationSound } from './utils/sound';
 import { findSupermarketMatch, getStoreFromUrl } from './utils/supermarket';
 import { PromotionItem, Encarte, Order, CartItem, RealtimeEvent, OrderStatus, UserProfile, SupermarketDetails } from './types';
@@ -27,17 +28,16 @@ import {
   updatePromotionInFirestore,
   deletePromotionFromFirestore,
   updateOrderStatusInFirestore,
-  saveEncarteToFirestore
+  saveEncarteToFirestore,
+  onFirebaseSessionStateChanged,
+  logoutFirebaseAuth
 } from './lib/firebase';
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
     try {
-      // Clear all cached storage to guarantee the neutral login screen always appears on launch
-      localStorage.removeItem('promoMarketLastStore');
-      localStorage.removeItem('promoMarketUser');
-      sessionStorage.removeItem('promoMarketUser');
-      sessionStorage.removeItem('promoMarketAdminUser');
+      const saved = sessionStorage.getItem('promoMarketUser');
+      if (saved) return JSON.parse(saved);
     } catch {
       // Ignore storage errors
     }
@@ -204,6 +204,15 @@ export default function App() {
   const [isConnected, setIsConnected] = useState(false);
   const [latestEvent, setLatestEvent] = useState<RealtimeEvent | null>(null);
 
+  // 5-second video splash screen state
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    try {
+      return !sessionStorage.getItem('promoMarketSplashShown');
+    } catch {
+      return true;
+    }
+  });
+
   // Synchronize active view based on user role
   useEffect(() => {
     if (currentUser) {
@@ -241,8 +250,9 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     // Complete clean reset to neutral login screen
+    await logoutFirebaseAuth().catch(() => {});
     setCurrentUser(null);
     setAdminSession(null);
     setSelectedSupermarketId('all');
@@ -265,6 +275,24 @@ export default function App() {
       window.history.replaceState({}, '', url.pathname);
     } catch (e) {}
   };
+
+  // Firebase Auth session listener & automatic recovery
+  useEffect(() => {
+    const unsubscribe = onFirebaseSessionStateChanged((user) => {
+      if (user) {
+        setCurrentUser((prev) => {
+          if (!prev || prev.uid !== user.uid) {
+            try {
+              sessionStorage.setItem('promoMarketUser', JSON.stringify(user));
+            } catch (_) {}
+            return user;
+          }
+          return prev;
+        });
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   // Initial Fetch Data & Real-time Subscriptions
   useEffect(() => {
@@ -634,6 +662,30 @@ export default function App() {
   // Check if current URL explicitly targets a specific supermarket
   const explicitStoreInUrl = getStoreFromUrl();
   const hasExplicitStoreInUrl = Boolean(explicitStoreInUrl);
+
+  // Tela Splash em Vídeo de 5 segundos na abertura do aplicativo / loja
+  const splashTargetStore = explicitStoreInUrl
+    ? findSupermarketMatch(supermarkets, explicitStoreInUrl)
+    : (currentUser?.role === 'supermercado'
+        ? (currentUser as any)
+        : supermarkets.find(s => s.uid === selectedSupermarketId || s.supermercadoId === selectedSupermarketId));
+
+  if (showSplash && (!splashTargetStore || splashTargetStore.enableSplashVideo !== false)) {
+    return (
+      <VideoSplashScreen
+        videoUrl={splashTargetStore?.splashVideoUrl}
+        storeName={splashTargetStore?.nomeFantasia || 'PromoMarket'}
+        storeLogoUrl={splashTargetStore?.logoUrl}
+        durationSeconds={5}
+        onFinish={() => {
+          setShowSplash(false);
+          try {
+            sessionStorage.setItem('promoMarketSplashShown', 'true');
+          } catch {}
+        }}
+      />
+    );
+  }
 
   // If user is not authenticated or an admin is viewing an explicit supermarket store link, show Supermarket Login / Cadastro Screen
   if (!currentUser || (currentUser.role === 'admin' && hasExplicitStoreInUrl)) {

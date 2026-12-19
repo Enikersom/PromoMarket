@@ -361,6 +361,13 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     return true;
   });
 
+  const [brandSplashVideoUrl, setBrandSplashVideoUrl] = useState(() => targetSupermarket?.splashVideoUrl || (currentUser as any)?.splashVideoUrl || '');
+  const [enableSplashVideo, setEnableSplashVideo] = useState<boolean>(() => {
+    if (typeof targetSupermarket?.enableSplashVideo === 'boolean') return targetSupermarket.enableSplashVideo;
+    if (typeof (currentUser as any)?.enableSplashVideo === 'boolean') return (currentUser as any).enableSplashVideo;
+    return true;
+  });
+
   const [isSavingBranding, setIsSavingBranding] = useState(false);
   const [brandingSavedSuccess, setBrandingSavedSuccess] = useState(false);
 
@@ -369,6 +376,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     if (source) {
       if (source.logoUrl) setBrandLogoUrl(source.logoUrl);
       if (source.splashImageUrl) setBrandSplashUrl(source.splashImageUrl);
+      if (source.splashVideoUrl !== undefined) setBrandSplashVideoUrl(source.splashVideoUrl);
+      if (typeof source.enableSplashVideo === 'boolean') setEnableSplashVideo(source.enableSplashVideo);
       if (source.primaryColor) setBrandPrimaryColor(source.primaryColor);
       if (source.secondaryColor) setBrandSecondaryColor(source.secondaryColor);
       if (source.tertiaryColor) setBrandTertiaryColor(source.tertiaryColor);
@@ -438,6 +447,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     const updates: Partial<SupermarketDetails> = {
       logoUrl: brandLogoUrl || brandSplashUrl,
       splashImageUrl: brandSplashUrl,
+      splashVideoUrl: brandSplashVideoUrl,
+      enableSplashVideo: enableSplashVideo,
       primaryColor: brandPrimaryColor,
       secondaryColor: brandSecondaryColor,
       tertiaryColor: brandTertiaryColor,
@@ -2259,6 +2270,10 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
           setBrandLogoUrl={setBrandLogoUrl}
           brandSplashUrl={brandSplashUrl}
           setBrandSplashUrl={setBrandSplashUrl}
+          brandSplashVideoUrl={brandSplashVideoUrl}
+          setBrandSplashVideoUrl={setBrandSplashVideoUrl}
+          enableSplashVideo={enableSplashVideo}
+          setEnableSplashVideo={setEnableSplashVideo}
           brandPrimaryColor={brandPrimaryColor}
           setBrandPrimaryColor={setBrandPrimaryColor}
           brandSecondaryColor={brandSecondaryColor}

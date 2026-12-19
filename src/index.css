@@ -1,1 +1,29 @@
 @import "tailwindcss";
+
+@keyframes splash-bar-fill {
+  0% {
+    width: 0%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+@keyframes cart-track-move {
+  0% {
+    left: 0%;
+    transform: translateX(-15%);
+  }
+  100% {
+    left: 100%;
+    transform: translateX(-85%);
+  }
+}
+
+.animate-splash-bar {
+  animation: splash-bar-fill 5s linear forwards;
+}
+
+.animate-cart-track {
+  animation: cart-track-move 5s linear forwards;
+}

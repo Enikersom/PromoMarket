@@ -62,6 +62,8 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
   const [estado, setEstado] = useState<string>('');
   const [logoUrl, setLogoUrl] = useState<string>('');
   const [splashImageUrl, setSplashImageUrl] = useState<string>('');
+  const [splashVideoUrl, setSplashVideoUrl] = useState<string>('');
+  const [enableSplashVideo, setEnableSplashVideo] = useState<boolean>(true);
   const [primaryColor, setPrimaryColor] = useState<string>('#16a34a');
   const [secondaryColor, setSecondaryColor] = useState<string>('#f59e0b');
 
@@ -155,6 +157,8 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
     setEstado(tenant.estado || '');
     setLogoUrl(tenant.logoUrl || '');
     setSplashImageUrl(tenant.splashImageUrl || 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1080&h=1920&q=80');
+    setSplashVideoUrl(tenant.splashVideoUrl || '');
+    setEnableSplashVideo(tenant.enableSplashVideo !== false);
     setPrimaryColor(tenant.primaryColor || '#16a34a');
     setSecondaryColor(tenant.secondaryColor || '#f59e0b');
     setValorLocacao(tenant.valorLocacao !== undefined ? String(tenant.valorLocacao) : '0');
@@ -179,6 +183,8 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
     setEstado('');
     setLogoUrl('');
     setSplashImageUrl('https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1080&h=1920&q=80');
+    setSplashVideoUrl('');
+    setEnableSplashVideo(true);
     setPrimaryColor('#16a34a');
     setSecondaryColor('#f59e0b');
     setValorLocacao('150');
@@ -209,6 +215,8 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
           estado,
           logoUrl,
           splashImageUrl,
+          splashVideoUrl,
+          enableSplashVideo,
           primaryColor,
           secondaryColor,
           valorLocacao: parseFloat(valorLocacao) || 0,
@@ -270,6 +278,8 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
           // Preserva a identidade visual customizada pelo gerente do supermercado
           logoUrl: selectedTenant.logoUrl || logoUrl,
           splashImageUrl: selectedTenant.splashImageUrl || splashImageUrl,
+          splashVideoUrl: splashVideoUrl !== undefined ? splashVideoUrl : (selectedTenant.splashVideoUrl || ''),
+          enableSplashVideo: enableSplashVideo !== undefined ? enableSplashVideo : (selectedTenant.enableSplashVideo !== false),
           primaryColor: selectedTenant.primaryColor || primaryColor,
           secondaryColor: selectedTenant.secondaryColor || secondaryColor,
           valorLocacao: parseFloat(valorLocacao) || 0,

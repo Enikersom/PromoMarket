@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { 
   Palette, 
   Clock, 
@@ -15,11 +15,15 @@ import {
   HelpCircle,
   Lock,
   Key,
-  ShieldCheck
+  ShieldCheck,
+  Film,
+  Play,
+  Video
 } from 'lucide-react';
 import { UserProfile, SupermarketDetails } from '../types';
 import { getStoreOperatingStatus } from '../utils/storeHours';
 import { changeTenantPasswordInFirestore } from '../lib/firebase';
+import { VideoSplashScreen } from './VideoSplashScreen';
 
 export interface StoreSettingsTabProps {
   activeStoreId: string;
@@ -32,6 +36,10 @@ export interface StoreSettingsTabProps {
   setBrandLogoUrl: (val: string) => void;
   brandSplashUrl: string;
   setBrandSplashUrl: (val: string) => void;
+  brandSplashVideoUrl?: string;
+  setBrandSplashVideoUrl?: (val: string) => void;
+  enableSplashVideo?: boolean;
+  setEnableSplashVideo?: (val: boolean) => void;
   brandPrimaryColor: string;
   setBrandPrimaryColor: (val: string) => void;
   brandSecondaryColor: string;
@@ -81,6 +89,10 @@ export const StoreSettingsTab: React.FC<StoreSettingsTabProps> = ({
   setBrandLogoUrl,
   brandSplashUrl,
   setBrandSplashUrl,
+  brandSplashVideoUrl,
+  setBrandSplashVideoUrl,
+  enableSplashVideo,
+  setEnableSplashVideo,
   brandPrimaryColor,
   setBrandPrimaryColor,
   brandSecondaryColor,
@@ -114,6 +126,90 @@ export const StoreSettingsTab: React.FC<StoreSettingsTabProps> = ({
 }) => {
   const [newExtraColor, setNewExtraColor] = useState('#ffffff');
   const [showAddColorInput, setShowAddColorInput] = useState(false);
+
+  // Estado e Controle da Tela Splash em Vídeo de 5 Segundos
+  const [internalSplashVideoUrl, setInternalSplashVideoUrl] = useState<string>(
+    brandSplashVideoUrl || targetSupermarket?.splashVideoUrl || (currentUser as any)?.splashVideoUrl || ''
+  );
+  const [internalEnableSplashVideo, setInternalEnableSplashVideo] = useState<boolean>(() => {
+    if (enableSplashVideo !== undefined) return enableSplashVideo;
+    if (targetSupermarket?.enableSplashVideo !== undefined) return targetSupermarket.enableSplashVideo;
+    return true;
+  });
+
+  const activeVideoUrl = brandSplashVideoUrl !== undefined ? brandSplashVideoUrl : internalSplashVideoUrl;
+  const isVideoEnabled = enableSplashVideo !== undefined ? enableSplashVideo : internalEnableSplashVideo;
+
+  const updateVideoUrl = (url: string) => {
+    setInternalSplashVideoUrl(url);
+    if (setBrandSplashVideoUrl) setBrandSplashVideoUrl(url);
+  };
+
+  const updateEnableVideo = (enabled: boolean) => {
+    setInternalEnableSplashVideo(enabled);
+    if (setEnableSplashVideo) setEnableSplashVideo(enabled);
+  };
+
+  const [isUploadingVideo, setIsUploadingVideo] = useState(false);
+  const [videoUploadMsg, setVideoUploadMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [isPreviewingSplash, setIsPreviewingSplash] = useState(false);
+  const videoFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 80 * 1024 * 1024) {
+      setVideoUploadMsg({ type: 'error', text: 'O arquivo de vídeo deve ter no máximo 80MB.' });
+      return;
+    }
+
+    setIsUploadingVideo(true);
+    setVideoUploadMsg(null);
+
+    try {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const base64Data = reader.result as string;
+
+          let finalUrl = '';
+          try {
+            const res = await fetch('/api/upload/video', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                videoData: base64Data,
+                fileName: file.name,
+                storeId: activeStoreId
+              })
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (data.url) finalUrl = data.url;
+            }
+          } catch (apiErr) {
+            console.warn('API /api/upload/video indisponível, usando blob local:', apiErr);
+          }
+
+          if (!finalUrl) {
+            finalUrl = URL.createObjectURL(file);
+          }
+
+          updateVideoUrl(finalUrl);
+          setVideoUploadMsg({ type: 'success', text: `Vídeo "${file.name}" carregado com sucesso!` });
+        } catch (err: any) {
+          setVideoUploadMsg({ type: 'error', text: 'Erro ao processar o vídeo.' });
+        } finally {
+          setIsUploadingVideo(false);
+        }
+      };
+      reader.readAsDataURL(file);
+    } catch (err) {
+      setIsUploadingVideo(false);
+      setVideoUploadMsg({ type: 'error', text: 'Falha ao ler o arquivo de vídeo.' });
+    }
+  };
 
   // Senha do Lojista
   const [tenantNewPassword, setTenantNewPassword] = useState('');
@@ -731,7 +827,168 @@ export const StoreSettingsTab: React.FC<StoreSettingsTabProps> = ({
             </div>
           </div>
 
-          {/* 4. DADOS DE CONTATO & INFORMAÇÕES DA LOJA */}
+          {/* 4. TELA SPLASH EM VÍDEO DE 5 SEGUNDOS (ABERTURA DA LOJA) */}
+          <div className="bg-gradient-to-br from-slate-950 via-indigo-950/20 to-slate-950 border border-indigo-900/40 rounded-2xl p-5 space-y-4 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-900/40 pb-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+                  <Film className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-extrabold text-white flex items-center gap-2">
+                    Tela Splash em Vídeo de 5 Segundos
+                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                      5s Automático
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Apresentação em tela cheia com contagem regressiva ao abrir a loja do supermercado.
+                  </p>
+                </div>
+              </div>
+
+              {/* Toggle de ativação */}
+              <div className="flex items-center gap-2 self-start sm:self-auto">
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isVideoEnabled}
+                    onChange={(e) => updateEnableVideo(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                </label>
+                <span className="text-xs font-bold text-slate-300">
+                  {isVideoEnabled ? 'Ativada' : 'Desativada'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {/* Botão de Envio Manual de Vídeo */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <input
+                  type="file"
+                  id="branding-splash-video-file-input"
+                  accept="video/mp4,video/webm,video/quicktime"
+                  onChange={handleVideoFileUpload}
+                  className="hidden"
+                  disabled={isUploadingVideo}
+                />
+                <label
+                  htmlFor="branding-splash-video-file-input"
+                  className={`inline-flex items-center justify-center space-x-2 px-5 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white text-xs font-black rounded-xl cursor-pointer transition-all shadow-lg shadow-indigo-600/20 active:scale-95 ${
+                    isUploadingVideo ? 'opacity-50 cursor-not-allowed' : ''
+                  }`}
+                >
+                  <Video className="w-4 h-4 text-white" />
+                  <span>
+                    {isUploadingVideo ? 'Enviando Vídeo...' : 'Enviar Vídeo Manualmente (MP4 / WebM)'}
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setIsPreviewingSplash(true)}
+                  className="inline-flex items-center justify-center space-x-2 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-indigo-300 hover:text-white text-xs font-black rounded-xl border border-indigo-500/30 transition-all active:scale-95 cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-indigo-400" />
+                  <span>Testar Splash de 5s</span>
+                </button>
+
+                <span className="text-[11px] text-slate-400">
+                  Vídeos curtos de 5 a 15 segundos em MP4 ou WebM (até 80MB).
+                </span>
+              </div>
+
+              {/* Mensagem de status do upload */}
+              {videoUploadMsg && (
+                <div className={`p-3 rounded-xl text-xs font-medium border ${
+                  videoUploadMsg.type === 'success'
+                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                    : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
+                }`}>
+                  {videoUploadMsg.text}
+                </div>
+              )}
+
+              {/* URL Direta Opcional */}
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 flex items-center justify-between">
+                  <span>URL Direta do Vídeo Promocional (Opcional):</span>
+                  {activeVideoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateVideoUrl('')}
+                      className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Usar Padrão (Fundo Preto)
+                    </button>
+                  )}
+                </label>
+                <input
+                  type="text"
+                  value={activeVideoUrl}
+                  onChange={(e) => updateVideoUrl(e.target.value)}
+                  placeholder="/assets/mulher-carrinho-fundo-preto.mp4 ou https://..."
+                  className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              {/* Modelos Prontos de Vídeos Promocionais para Teste */}
+              <div className="pt-1">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2">
+                  Modelos de Teste Imediato (Clique para usar e ver em ação):
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    {
+                      label: '🛒 Carrinho (Fundo Preto 5s)',
+                      url: '/assets/mulher-carrinho-fundo-preto.mp4',
+                      desc: 'Animação mesclada na barra de carregamento'
+                    },
+                    {
+                      label: '🍎 Hortifrúti e Frutas Frescas',
+                      url: 'https://assets.mixkit.co/videos/preview/mixkit-fresh-fruits-and-vegetables-at-a-market-stall-42998-large.mp4',
+                      desc: 'Cores vibrantes de hortifrúti fresco'
+                    },
+                    {
+                      label: '🥖 Padaria e Pães Quentinhos',
+                      url: 'https://assets.mixkit.co/videos/preview/mixkit-hands-of-a-baker-kneading-dough-42938-large.mp4',
+                      desc: 'Produção artesanal e delícias'
+                    }
+                  ].map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={() => {
+                        updateVideoUrl(item.url);
+                        updateEnableVideo(true);
+                        setIsPreviewingSplash(true);
+                      }}
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        activeVideoUrl === item.url
+                          ? 'bg-indigo-950/60 border-indigo-500 shadow-lg shadow-indigo-500/10'
+                          : 'bg-slate-900/90 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 mb-1">
+                        <Play className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                        <span className="text-xs font-bold text-white truncate">
+                          {item.label}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400 truncate">
+                        {item.desc}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 5. DADOS DE CONTATO & INFORMAÇÕES DA LOJA */}
           <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
               <div>
@@ -991,6 +1248,17 @@ export const StoreSettingsTab: React.FC<StoreSettingsTabProps> = ({
         </div>
 
       </div>
+
+      {/* Pré-visualização do Splash em Vídeo de 5 segundos */}
+      {isPreviewingSplash && (
+        <VideoSplashScreen
+          videoUrl={activeVideoUrl}
+          storeName={currentStoreDetails?.nomeFantasia || "Supermercado Modelo"}
+          storeLogoUrl={brandLogoUrl}
+          durationSeconds={5}
+          onFinish={() => setIsPreviewingSplash(false)}
+        />
+      )}
     </div>
   );
 };

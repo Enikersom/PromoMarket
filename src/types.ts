@@ -30,6 +30,8 @@ export interface UserProfile {
   registeredSupermarketName?: string;
   supermercadoId?: string;
   splashImageUrl?: string;
+  splashVideoUrl?: string;
+  enableSplashVideo?: boolean;
   primaryColor?: string;
   secondaryColor?: string;
   tertiaryColor?: string;
@@ -61,6 +63,8 @@ export interface SupermarketDetails {
   cep?: string;
   logoUrl?: string;
   splashImageUrl?: string; // 1080x1920 highlighted splash / login background image
+  splashVideoUrl?: string; // Video URL for 5-second splash screen opening
+  enableSplashVideo?: boolean; // Whether 5s video splash screen is active
   primaryColor?: string; // Hex color (e.g. #16a34a, #dc2626, #2563eb)
   secondaryColor?: string; // Hex color (e.g. #f59e0b, #facc15)
   tertiaryColor?: string; // Hex color for borders, tags, accents (e.g. #3b82f6, #10b981)

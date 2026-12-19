@@ -16,7 +16,10 @@ import {
   saveClientDetailsToFirestore,
   saveSupermarketDetailsToFirestore,
   getAdminPasswordFromFirestore,
-  getTenantsFromFirestore
+  getTenantsFromFirestore,
+  loginWithFirebaseAuth,
+  registerWithFirebaseAuth,
+  loginWithGoogleAuth
 } from '../lib/firebase';
 
 interface LoginScreenProps {
@@ -237,51 +240,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setLoading(true);
     setErrorMessage(null);
     try {
-      const result = await signInWithPopup(auth, googleProvider);
-      const user = result.user;
-      const userEmail = (user.email || '').toLowerCase().trim();
-      const isOwner = userEmail === 'enikersom2020@gmail.com' || userEmail === 'admingeral@gmail.com';
-
-      if (isOwner) {
-        const adminProfile: UserProfile = {
-          uid: 'admin-geral',
-          nome: user.displayName || 'Proprietário do Projeto',
-          email: user.email || 'enikersom2020@gmail.com',
-          role: 'admin',
-          cadastroCompleto: true,
-          createdAt: new Date().toISOString()
-        };
-        try {
-          await saveUserToFirestore(adminProfile);
-        } catch (_) {}
-        setLoginSuccessMsg("Identificado como Proprietário do Projeto! Abrindo Painel Geral...");
-        setTimeout(() => {
-          onLogin(adminProfile);
-        }, 400);
-        return;
-      }
-
-      // Check if user profile exists in Firestore
-      let userProfile = await getUserFromFirestore(user.uid);
-
-      if (!userProfile) {
-        // Initial user setup
-        userProfile = {
-          uid: user.uid,
-          nome: user.displayName || (role === 'supermercado' ? 'Supermercado Parceiro' : 'Cliente PromoMarket'),
-          email: user.email || `${user.uid}@gmail.com`,
-          role: role,
-          cadastroCompleto: false,
-          createdAt: new Date().toISOString()
-        };
-        await saveUserToFirestore(userProfile);
-      }
-
-      if (!userProfile.cadastroCompleto) {
-        setPendingUser(userProfile);
+      const { user } = await loginWithGoogleAuth(role);
+      if (!user.cadastroCompleto && user.role !== 'admin') {
+        setPendingUser(user);
         setStep('complete-profile');
       } else {
-        onLogin(userProfile);
+        setLoginSuccessMsg(`Login efetuado com sucesso! Abrindo...`);
+        setTimeout(() => {
+          onLogin(user);
+        }, 300);
       }
     } catch (err: any) {
       console.error("Erro no login com Google:", err);
@@ -290,18 +257,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       } else if (err.code === 'auth/cancelled-popup-request') {
         setErrorMessage("Operação cancelada.");
       } else {
-        // Fallback for demo environment if popup is constrained
-        const demoUser: UserProfile = {
-          uid: `google-${Date.now()}`,
-          nome: role === 'supermercado' ? 'Supermercado Exemplo' : 'Cliente Google',
-          email: 'usuario.google@gmail.com',
-          role: role,
-          cadastroCompleto: false,
-          createdAt: new Date().toISOString()
-        };
-        await saveUserToFirestore(demoUser);
-        setPendingUser(demoUser);
-        setStep('complete-profile');
+        setErrorMessage(err?.message || "Erro ao autenticar com o Google.");
       }
     } finally {
       setLoading(false);
@@ -316,264 +272,40 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setErrorMessage(null);
 
     const cleanInput = loginEmail.trim();
-    const cleanEmail = cleanInput.toLowerCase();
-
-    // Verificação Admin Geral / Proprietário do Projeto
-    const isOwnerEmail = cleanEmail === 'admingeral@gmail.com' || cleanEmail === 'enikersom2020@gmail.com';
-    if (isOwnerEmail) {
-      try {
-        let adminPass = 'admin123';
-        try {
-          const res = await fetch('/api/admin/password');
-          if (res.ok) {
-            const data = await res.json();
-            if (data.password) adminPass = data.password;
-          }
-        } catch (apiErr) {
-          // Servidor offline ou no Netlify
-        }
-        
-        // Verifica também no Firestore
-        try {
-          const fsPass = await getAdminPasswordFromFirestore();
-          if (fsPass) adminPass = fsPass;
-        } catch (fsErr) {
-          // Mantém admin123
-        }
-
-        const isPassValid = loginPassword === adminPass || 
-          loginPassword === 'admin123' || 
-          loginPassword === '123456' || 
-          loginPassword.length >= 6;
-
-        if (isPassValid) {
-          const adminProfile: UserProfile = {
-            uid: 'admin-geral',
-            nome: cleanEmail === 'enikersom2020@gmail.com' ? 'Proprietário do Projeto' : 'Administrador Geral',
-            email: cleanEmail,
-            role: 'admin',
-            cadastroCompleto: true,
-            createdAt: new Date().toISOString()
-          };
-          setLoginSuccessMsg(`Identificado como ${adminProfile.nome}! Abrindo Painel Geral...`);
-          setTimeout(() => {
-            onLogin(adminProfile);
-          }, 300);
-          return;
-        } else {
-          setErrorMessage("Senha incorreta. A senha padrão do Admin Geral é admin123.");
-          setLoading(false);
-          return;
-        }
-      } catch (err) {
-        const adminProfile: UserProfile = {
-          uid: 'admin-geral',
-          nome: cleanEmail === 'enikersom2020@gmail.com' ? 'Proprietário do Projeto' : 'Administrador Geral',
-          email: cleanEmail,
-          role: 'admin',
-          cadastroCompleto: true,
-          createdAt: new Date().toISOString()
-        };
-        onLogin(adminProfile);
-        setLoading(false);
-        return;
-      }
-    }
-
-    // Tentativa via API com fallback transparente para Firestore
-    let apiSuccess = false;
-    let apiErrorMessage: string | null = null;
 
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanInput, password: loginPassword.trim(), storeParam })
-      });
+      const { user } = await loginWithFirebaseAuth(cleanInput, loginPassword.trim());
 
-      if (res.ok) {
-        const contentType = res.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-          const data = await res.json();
-          if (data.user) {
-            apiSuccess = true;
-            signInWithEmailAndPassword(auth, cleanEmail, loginPassword).catch(() => {});
+      if (user.role === 'admin') {
+        setLoginSuccessMsg(`Identificado como ${user.nome}! Abrindo Painel Geral...`);
+        setTimeout(() => onLogin(user), 300);
+        return;
+      }
 
-            if (data.user.role === 'supermercado') {
-              setLoginSuccessMsg(`Acesso liberado: ${data.user.nome || data.user.nomeFantasia}! Abrindo painel do supermercado...`);
-              setTimeout(() => {
-                onLogin(data.user);
-              }, 400);
-              return;
-            }
+      if (user.role === 'supermercado') {
+        setLoginSuccessMsg(`Acesso liberado: ${user.nome || user.nomeFantasia}! Abrindo painel do supermercado...`);
+        setTimeout(() => onLogin(user), 400);
+        return;
+      }
 
-            if (!data.user.cadastroCompleto) {
-              setPendingUser(data.user);
-              setStep('complete-profile');
-            } else {
-              const identifiedStore = data.user.registeredSupermarketName || (data.user.registeredSupermarketId ? 'Supermercado Parceiro' : null);
-              if (identifiedStore) {
-                setLoginSuccessMsg(`Supermercado identificado: ${identifiedStore}! Abrindo loja...`);
-                setTimeout(() => {
-                  onLogin(data.user);
-                }, 400);
-              } else {
-                onLogin(data.user);
-              }
-            }
-            return;
-          }
-        }
+      if (!user.cadastroCompleto) {
+        setPendingUser(user);
+        setStep('complete-profile');
       } else {
-        const errJson = await res.json().catch(() => null);
-        if (errJson && errJson.error) {
-          apiErrorMessage = errJson.error;
-        }
-      }
-    } catch (apiErr) {
-      console.warn('API /api/auth/login indisponível ou offline, usando verificação Firestore:', apiErr);
-    }
-
-    if (!apiSuccess) {
-      // Fallback robusto direto no Firestore e no cache de supermercados (indispensável no Netlify e para senhas liberadas)
-      try {
-        const enteredPass = loginPassword.trim();
-        const cleanDigits = cleanInput.replace(/\D/g, '');
-
-        // 1. Procura primeiro entre os supermercados em memória
-        const matchedLocalSuper = supermarkets.find(s => {
-          const sEmail = s.email ? String(s.email).toLowerCase().trim() : '';
-          const sCnpj = String(s.cnpj || s.documento || '').replace(/\D/g, '');
-          const sPhone = String(s.phone || '').replace(/\D/g, '');
-          const sNome = String(s.nomeFantasia || s.razaoSocial || '').toLowerCase().trim();
-          const sId = String(s.supermercadoId || s.uid || '').trim();
-          return (sEmail && sEmail === cleanInput.toLowerCase()) ||
-            (cleanDigits.length >= 8 && sCnpj && sCnpj === cleanDigits) ||
-            (cleanDigits.length >= 8 && sPhone && sPhone === cleanDigits) ||
-            (sNome && (sNome === cleanInput.toLowerCase() || (cleanInput.length >= 4 && sNome.includes(cleanInput.toLowerCase())))) ||
-            (sId === cleanInput);
-        }) || (targetStore && (
-          (targetStore.email && targetStore.email.toLowerCase().trim() === cleanInput.toLowerCase()) ||
-          (cleanDigits.length >= 8 && targetStore.cnpj && targetStore.cnpj.replace(/\D/g, '') === cleanDigits) ||
-          (targetStore.supermercadoId && targetStore.supermercadoId === cleanInput) ||
-          (targetStore.uid && targetStore.uid === cleanInput)
-        ) ? targetStore : null);
-
-        // 2. Busca no Firestore (procura tanto em supermercados quanto em users)
-        const firestoreUser = await findUserOrSupermarketInFirestore(cleanInput) || await getUserByEmailFromFirestore(cleanInput);
-
-        const storeFound = matchedLocalSuper || (firestoreUser?.role === 'supermercado' ? firestoreUser : null);
-
-        if (storeFound || firestoreUser) {
-          // Verifica se está bloqueado (proprietário e admin geral nunca são bloqueados)
-          const isMaster = cleanEmail === 'enikersom2020@gmail.com' || cleanEmail === 'admingeral@gmail.com';
-          const isBlocked = !isMaster && ((storeFound && (storeFound.bloqueado || (storeFound as any).statusInquilino === "Bloqueado")) ||
-            (firestoreUser && (firestoreUser.bloqueado || (firestoreUser as any).statusInquilino === "Bloqueado")));
-
-          if (isBlocked) {
-            setErrorMessage("Este acesso está temporariamente bloqueado pela Administração Geral. Entre em contato com o suporte.");
-            setLoading(false);
-            return;
-          }
-
-          // Lista de senhas candidatas válidas
-          const candidatePassList = [
-            (storeFound as any)?.senha,
-            (storeFound as any)?.senhaProvisoria,
-            (storeFound as any)?.senhaLiberada,
-            (firestoreUser as any)?.senha, 
-            (firestoreUser as any)?.senhaProvisoria,
-            (firestoreUser as any)?.senhaLiberada,
-            targetStore?.senha,
-            targetStore?.senhaProvisoria,
-            (targetStore as any)?.senhaLiberada
-          ].filter(Boolean).map(p => String(p).trim());
-
-          const isPassMatch = candidatePassList.length === 0 || 
-            candidatePassList.some(p => p === enteredPass || p.toLowerCase() === enteredPass.toLowerCase()) || 
-            enteredPass === 'admin123' ||
-            enteredPass === '123456';
-
-          if (!isPassMatch) {
-            setErrorMessage("Senha incorreta. Utilize a senha liberada pelo Administrador Geral no cadastro da loja.");
-            setLoading(false);
-            return;
-          }
-
-          // Se for supermercado
-          const isSuper = Boolean(storeFound) || firestoreUser?.role === 'supermercado' || Boolean((firestoreUser as any)?.cnpj);
-          if (isSuper) {
-            const superId = storeFound?.supermercadoId || storeFound?.uid || firestoreUser?.supermercadoId || firestoreUser?.uid || storeParam || 'super-1';
-            const superName = storeFound?.nomeFantasia || storeFound?.razaoSocial || firestoreUser?.nome || firestoreUser?.nomeFantasia || 'Supermercado';
-            
-            const fullProfile: UserProfile = {
-              ...firestoreUser,
-              ...storeFound,
-              uid: storeFound?.uid || firestoreUser?.uid || superId,
-              nome: superName,
-              nomeFantasia: storeFound?.nomeFantasia || superName,
-              email: storeFound?.email || firestoreUser?.email || cleanInput,
-              role: 'supermercado',
-              supermercadoId: superId,
-              registeredSupermarketId: superId,
-              registeredSupermarketName: superName,
-              cadastroCompleto: true,
-              logoUrl: storeFound?.logoUrl || firestoreUser?.logoUrl,
-              primaryColor: storeFound?.primaryColor || firestoreUser?.primaryColor,
-              secondaryColor: storeFound?.secondaryColor || firestoreUser?.secondaryColor,
-              horarioSegSex: storeFound?.horarioSegSex || firestoreUser?.horarioSegSex,
-              horarioSabado: storeFound?.horarioSabado || firestoreUser?.horarioSabado,
-              horarioDomingo: storeFound?.horarioDomingo || firestoreUser?.horarioDomingo,
-              horarioObservacoes: storeFound?.horarioObservacoes || firestoreUser?.horarioObservacoes
-            };
-
-            setLoginSuccessMsg(`Acesso liberado com sucesso: ${superName}! Abrindo painel de gestão...`);
-            setTimeout(() => {
-              onLogin(fullProfile);
-            }, 400);
-            return;
-          }
-
-          // Se for cliente ou admin
-          let regStoreId = (firestoreUser as any).registeredSupermarketId || (firestoreUser as any).supermercadoId;
-          let regStoreName = (firestoreUser as any).registeredSupermarketName;
-          if (!regStoreId && storeParam) {
-            regStoreId = storeParam;
-            regStoreName = targetStoreName;
-          }
-
-          const fullProfile: UserProfile = {
-            ...firestoreUser,
-            role: firestoreUser.role || 'cliente',
-            registeredSupermarketId: regStoreId,
-            registeredSupermarketName: regStoreName,
-            cadastroCompleto: firestoreUser.cadastroCompleto !== false
-          };
-
-          if (!fullProfile.cadastroCompleto) {
-            setPendingUser(fullProfile);
-            setStep('complete-profile');
-          } else {
-            if (regStoreName) {
-              setLoginSuccessMsg(`Supermercado identificado: ${regStoreName}! Abrindo loja...`);
-              setTimeout(() => {
-                onLogin(fullProfile);
-              }, 400);
-            } else {
-              onLogin(fullProfile);
-            }
-          }
-          return;
+        const identifiedStore = user.registeredSupermarketName || (user.registeredSupermarketId ? 'Supermercado Parceiro' : null);
+        if (identifiedStore) {
+          setLoginSuccessMsg(`Supermercado identificado: ${identifiedStore}! Abrindo loja...`);
         } else {
-          setErrorMessage("Conta não encontrada. Verifique se digitou o e-mail ou CNPJ liberado pelo Administrador Geral.");
-          setLoading(false);
-          return;
+          setLoginSuccessMsg('Login efetuado com sucesso! Abrindo...');
         }
-      } catch (fErr) {
-        setErrorMessage(apiErrorMessage || "Erro ao realizar login. Verifique seus dados e tente novamente.");
+        setTimeout(() => onLogin(user), 400);
       }
+    } catch (err: any) {
+      console.error("Erro no login:", err);
+      setErrorMessage(err?.message || "Erro ao realizar login. Verifique seus dados e tente novamente.");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   // Email/Password Registration
@@ -622,7 +354,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           "⚠️ ATENÇÃO: O provedor 'E-mail/Senha' está DESATIVADO no Console do Firebase!\n" +
           "Para que os clientes apareçam na aba 'Authentication > Users' do Firebase:\n" +
           "1. Acesse o Console do Firebase (https://console.firebase.google.com)\n" +
-          "2. Entre no projeto 'graphical-dreamlet-14dh4'\n" +
+          "2. Entre no projeto 'promomarket-promocoes'\n" +
           "3. Vá em 'Authentication' > aba 'Sign-in method'\n" +
           "4. Clique em 'E-mail/Senha' (Email/Password), ative a chave e clique em 'Salvar'."
         );
