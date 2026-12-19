@@ -16,7 +16,14 @@ import { LoginScreen } from './components/LoginScreen';
 import { AdminGeneralDashboard } from './components/AdminGeneralDashboard';
 import { VideoSplashScreen } from './components/VideoSplashScreen';
 import { playNotificationSound } from './utils/sound';
-import { findSupermarketMatch, getStoreFromUrl } from './utils/supermarket';
+import {
+  findSupermarketMatch,
+  getStoreFromUrl,
+  saveRememberedStore,
+  getRememberedStoreId,
+  getRememberedStoreDetails,
+  clearRememberedStore
+} from './utils/supermarket';
 import { PromotionItem, Encarte, Order, CartItem, RealtimeEvent, OrderStatus, UserProfile, SupermarketDetails } from './types';
 import { 
   subscribeToPromotions, 
@@ -80,17 +87,28 @@ export default function App() {
     return [];
   });
 
+  // Remembered supermarket for customers previously linked via QR Code
+  const [rememberedStoreId, setRememberedStoreId] = useState<string | null>(() => {
+    try {
+      return getRememberedStoreId();
+    } catch {
+      return null;
+    }
+  });
+
   // Selected supermarket for customer views (synchronizes banner and catalog isolation)
   const [selectedSupermarketId, setSelectedSupermarketId] = useState<string | 'all'>(() => {
     try {
-      // ONLY if explicitly specified in URL query parameter (e.g. ?store=xyz)
       const storeParam = getStoreFromUrl();
       if (storeParam) return storeParam;
+      const remembered = getRememberedStoreId();
+      if (remembered) return remembered;
     } catch (e) {}
     return 'all';
   });
 
   // Re-resolve selectedSupermarketId once supermarkets list is loaded (handles slug names or IDs)
+  // and refresh cached branding snapshot so saved logo/splash image stays up to date
   useEffect(() => {
     if (supermarkets.length > 0 && selectedSupermarketId !== 'all') {
       const match = findSupermarketMatch(supermarkets, selectedSupermarketId);
@@ -99,9 +117,15 @@ export default function App() {
         if (canonicalId && canonicalId !== selectedSupermarketId) {
           setSelectedSupermarketId(canonicalId);
         }
+        if (canonicalId && (rememberedStoreId === canonicalId || getStoreFromUrl() || currentUser?.role === 'cliente')) {
+          saveRememberedStore(canonicalId, match);
+          if (rememberedStoreId !== canonicalId) {
+            setRememberedStoreId(canonicalId);
+          }
+        }
       }
     }
-  }, [supermarkets, selectedSupermarketId]);
+  }, [supermarkets, selectedSupermarketId, rememberedStoreId, currentUser]);
 
   // Sync selectedSupermarketId with browser URL query params ONLY when user is authenticated
   useEffect(() => {
@@ -230,41 +254,46 @@ export default function App() {
     try {
       sessionStorage.setItem('promoMarketUser', JSON.stringify(user));
       localStorage.removeItem('promoMarketUser');
-      localStorage.removeItem('promoMarketLastStore');
     } catch (e) {}
 
     setActiveView(user.role === 'supermercado' ? 'manager' : 'client');
 
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-    const storeParam = params ? (params.get('store') || params.get('supermarket') || params.get('loja')) : null;
+    const storeParam = params ? (params.get('store') || params.get('supermarket') || params.get('loja') || params.get('tenant')) : null;
 
-    if (storeParam) {
-      setSelectedSupermarketId(storeParam);
-    } else {
-      const boundStore = user.registeredSupermarketId || (user.role === 'cliente' ? user.supermercadoId : undefined);
-      if (user.role === 'cliente' && boundStore) {
-        setSelectedSupermarketId(boundStore);
-      } else if (user.role === 'supermercado' && user.supermercadoId) {
-        setSelectedSupermarketId(user.supermercadoId);
+    if (user.role === 'cliente') {
+      const boundStore = storeParam || user.registeredSupermarketId || user.supermercadoId || getRememberedStoreId();
+      if (boundStore) {
+        const match = findSupermarketMatch(supermarkets, boundStore);
+        const canonicalId = match ? (match.supermercadoId || match.uid || boundStore) : boundStore;
+        saveRememberedStore(canonicalId, match || undefined);
+        setRememberedStoreId(canonicalId);
+        setSelectedSupermarketId(canonicalId);
       }
+    } else if (storeParam) {
+      setSelectedSupermarketId(storeParam);
+    } else if (user.role === 'supermercado' && user.supermercadoId) {
+      setSelectedSupermarketId(user.supermercadoId);
     }
   };
 
   const handleLogout = async () => {
-    // Complete clean reset to neutral login screen
+    const urlStore = getStoreFromUrl();
+    const clientBoundStoreId =
+      currentUser?.role === 'cliente'
+        ? (currentUser.registeredSupermarketId || currentUser.supermercadoId || urlStore || rememberedStoreId)
+        : null;
+
     await logoutFirebaseAuth().catch(() => {});
     setCurrentUser(null);
     setAdminSession(null);
-    setSelectedSupermarketId('all');
 
     try {
       localStorage.removeItem('promoMarketUser');
       sessionStorage.removeItem('promoMarketUser');
-      localStorage.removeItem('promoMarketLastStore');
       sessionStorage.removeItem('promoMarketAdminUser');
 
       const url = new URL(window.location.href);
-      url.searchParams.delete('store');
       url.searchParams.delete('supermarket');
       url.searchParams.delete('loja');
       url.searchParams.delete('tenant');
@@ -272,7 +301,25 @@ export default function App() {
       url.searchParams.delete('tab');
       url.searchParams.delete('aba');
       url.searchParams.delete('action');
-      window.history.replaceState({}, '', url.pathname);
+
+      if (clientBoundStoreId) {
+        // Keep the customer directly on their linked supermarket's branded login screen
+        const match = findSupermarketMatch(supermarkets, clientBoundStoreId);
+        const canonicalId = match ? (match.supermercadoId || match.uid || clientBoundStoreId) : clientBoundStoreId;
+        const cachedSnapshot = match || getRememberedStoreDetails();
+        saveRememberedStore(canonicalId, cachedSnapshot);
+        setRememberedStoreId(canonicalId);
+        setSelectedSupermarketId(canonicalId);
+        url.searchParams.set('store', canonicalId);
+        window.history.replaceState({}, '', `${url.pathname}?${url.searchParams.toString()}`);
+      } else {
+        // Admin or supermarket manager logout returns to neutral general login screen
+        clearRememberedStore();
+        setRememberedStoreId(null);
+        setSelectedSupermarketId('all');
+        url.searchParams.delete('store');
+        window.history.replaceState({}, '', url.pathname);
+      }
     } catch (e) {}
   };
 
@@ -659,13 +706,18 @@ export default function App() {
 
   const bannerPromotions = promotions.filter((p) => p.isBanner);
 
-  // Check if current URL explicitly targets a specific supermarket
+  // Check if current URL explicitly targets a specific supermarket, or if customer is already linked via QR Code
   const explicitStoreInUrl = getStoreFromUrl();
   const hasExplicitStoreInUrl = Boolean(explicitStoreInUrl);
+  const rememberedStoreDetails = getRememberedStoreDetails();
+  const effectiveLoginStoreParam = explicitStoreInUrl || rememberedStoreId || undefined;
 
   // Tela Splash em Vídeo de 5 segundos na abertura do aplicativo / loja
-  const splashTargetStore = explicitStoreInUrl
-    ? findSupermarketMatch(supermarkets, explicitStoreInUrl)
+  const splashTargetStore = effectiveLoginStoreParam
+    ? (findSupermarketMatch(supermarkets, effectiveLoginStoreParam) ||
+       (rememberedStoreDetails && (rememberedStoreDetails.supermercadoId === effectiveLoginStoreParam || rememberedStoreDetails.uid === effectiveLoginStoreParam)
+         ? rememberedStoreDetails
+         : undefined))
     : (currentUser?.role === 'supermercado'
         ? (currentUser as any)
         : supermarkets.find(s => s.uid === selectedSupermarketId || s.supermercadoId === selectedSupermarketId));
@@ -689,12 +741,19 @@ export default function App() {
 
   // If user is not authenticated or an admin is viewing an explicit supermarket store link, show Supermarket Login / Cadastro Screen
   if (!currentUser || (currentUser.role === 'admin' && hasExplicitStoreInUrl)) {
+    const loginStoreParam = currentUser?.role === 'admin' && hasExplicitStoreInUrl
+      ? (explicitStoreInUrl || undefined)
+      : effectiveLoginStoreParam;
+
     return (
       <LoginScreen 
         onLogin={handleUserLogin} 
-        storeParam={explicitStoreInUrl || undefined}
+        storeParam={loginStoreParam}
+        cachedStore={rememberedStoreDetails}
         supermarkets={supermarkets}
         onClearStoreParam={() => {
+          clearRememberedStore();
+          setRememberedStoreId(null);
           setSelectedSupermarketId('all');
           try {
             const url = new URL(window.location.href);

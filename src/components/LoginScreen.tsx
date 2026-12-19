@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { UserProfile, SupermarketDetails } from '../types';
-import { findSupermarketMatch } from '../utils/supermarket';
+import {
+  findSupermarketMatch,
+  saveRememberedStore,
+  getRememberedStoreId,
+  getRememberedStoreDetails,
+  clearRememberedStore
+} from '../utils/supermarket';
 import { Store, User, ArrowRight, CheckCircle2, Lock, Mail, Phone, FileText, MapPin, Building2, AlertCircle, Sparkles, X, Clock, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { getStoreOperatingStatus } from '../utils/storeHours';
 import { 
@@ -25,6 +31,7 @@ import {
 interface LoginScreenProps {
   onLogin: (user: UserProfile) => void;
   storeParam?: string;
+  cachedStore?: SupermarketDetails | null;
   supermarkets?: SupermarketDetails[];
   onClearStoreParam?: () => void;
 }
@@ -32,35 +39,66 @@ interface LoginScreenProps {
 export const LoginScreen: React.FC<LoginScreenProps> = ({ 
   onLogin, 
   storeParam, 
+  cachedStore,
   supermarkets = [],
   onClearStoreParam 
 }) => {
-  // Store context comes ONLY from an explicit URL parameter (storeParam), NEVER from stale localStorage!
-  const effectiveStoreParam = storeParam || undefined;
+  // Store context from explicit QR/URL parameter or customer's previously linked supermarket
+  const effectiveStoreParam = storeParam || getRememberedStoreId() || undefined;
+
+  const getMatchingCachedStore = (target?: string | null): SupermarketDetails | null => {
+    if (!target) return null;
+    const candidate = cachedStore || getRememberedStoreDetails();
+    if (!candidate) return null;
+    const normalized = target.trim().toLowerCase();
+    if (
+      (candidate.supermercadoId && candidate.supermercadoId.toLowerCase() === normalized) ||
+      (candidate.uid && candidate.uid.toLowerCase() === normalized)
+    ) {
+      return candidate;
+    }
+    return findSupermarketMatch([candidate], target) || null;
+  };
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>(() => {
     try {
       const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
       const tabParam = params ? (params.get('tab') || params.get('aba') || params.get('action')) : null;
-      if (storeParam && (tabParam === 'register' || tabParam === 'cadastro')) return 'register';
+      if (effectiveStoreParam && (tabParam === 'register' || tabParam === 'cadastro')) return 'register';
     } catch (e) {}
     return 'login';
+  });
+
+  // For any supermarket landing screen, show the unobstructed vertical banner view first (unless URL explicitly asks for a form tab)
+  const [showAuthForm, setShowAuthForm] = useState<boolean>(() => {
+    try {
+      const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const tabParam = params ? (params.get('tab') || params.get('aba') || params.get('action')) : null;
+      if (tabParam === 'register' || tabParam === 'cadastro' || tabParam === 'login') return true;
+    } catch (e) {}
+    return false;
   });
 
   useEffect(() => {
     try {
       const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
       const tabParam = params ? (params.get('tab') || params.get('aba') || params.get('action')) : null;
-      if (storeParam && (tabParam === 'register' || tabParam === 'cadastro')) {
+      if (effectiveStoreParam && (tabParam === 'register' || tabParam === 'cadastro')) {
         setActiveTab('register');
+        setShowAuthForm(true);
+      } else if (effectiveStoreParam && tabParam === 'login') {
+        setActiveTab('login');
+        setShowAuthForm(true);
       } else {
         setActiveTab('login');
+        setShowAuthForm(false);
       }
     } catch (e) {}
-  }, [storeParam]);
+  }, [effectiveStoreParam]);
 
   const [matchedStore, setMatchedStore] = useState<SupermarketDetails | null>(() => {
-    return effectiveStoreParam ? findSupermarketMatch(supermarkets, effectiveStoreParam) : null;
+    if (!effectiveStoreParam) return null;
+    return findSupermarketMatch(supermarkets, effectiveStoreParam) || getMatchingCachedStore(effectiveStoreParam);
   });
 
   useEffect(() => {
@@ -71,25 +109,37 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     const directMatch = findSupermarketMatch(supermarkets, effectiveStoreParam);
     if (directMatch) {
       setMatchedStore(directMatch);
+      const idToSave = directMatch.supermercadoId || directMatch.uid || effectiveStoreParam;
+      saveRememberedStore(idToSave, directMatch);
     } else {
-      // Async fallback from Firestore or API
+      const cachedMatch = getMatchingCachedStore(effectiveStoreParam);
+      if (cachedMatch) {
+        setMatchedStore(cachedMatch);
+      }
+      // Async refresh from Firestore to always show the latest saved supermarket image/logo/colors
       (async () => {
         try {
           const tenants = await getTenantsFromFirestore();
           const firestoreMatch = findSupermarketMatch(tenants, effectiveStoreParam);
           if (firestoreMatch) {
             setMatchedStore(firestoreMatch);
+            const idToSave = firestoreMatch.supermercadoId || firestoreMatch.uid || effectiveStoreParam;
+            saveRememberedStore(idToSave, firestoreMatch);
           }
         } catch (e) {
           console.warn('Erro ao carregar dados do supermercado no login:', e);
         }
       })();
     }
-  }, [supermarkets, effectiveStoreParam]);
+  }, [supermarkets, effectiveStoreParam, cachedStore]);
 
   const [loginSuccessMsg, setLoginSuccessMsg] = useState<string | null>(null);
   
-  const targetStore = matchedStore || (effectiveStoreParam ? findSupermarketMatch(supermarkets, effectiveStoreParam) : null);
+  const targetStore =
+    matchedStore ||
+    (effectiveStoreParam
+      ? (findSupermarketMatch(supermarkets, effectiveStoreParam) || getMatchingCachedStore(effectiveStoreParam))
+      : null);
   const targetStoreName = targetStore?.nomeFantasia || targetStore?.razaoSocial || (effectiveStoreParam ? 'Supermercado' : '');
   const canonicalStoreId = targetStore ? (targetStore.supermercadoId || targetStore.uid) : (effectiveStoreParam || undefined);
 
@@ -103,8 +153,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const storeOperatingStatus = targetStore ? getStoreOperatingStatus(targetStore) : null;
 
   const handleClearStoreContext = () => {
+    clearRememberedStore();
     try {
-      localStorage.removeItem('promoMarketLastStore');
       const url = new URL(window.location.href);
       url.searchParams.delete('store');
       url.searchParams.delete('supermarket');
@@ -518,6 +568,159 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     onLogin(updatedProfile);
   };
 
+  // Branded supermarket vertical 9:16 landing screen (exact match to StoreSettingsTab preview)
+  if (targetStore && !showAuthForm && step === 'auth') {
+    const hasCustomSplash = Boolean(targetStore.splashImageUrl && targetStore.splashImageUrl.trim() !== '');
+    const paletteDots = [
+      primaryBrandColor,
+      secondaryBrandColor,
+      tertiaryBrandColor,
+      quaternaryBrandColor,
+      ...brandExtraColors
+    ];
+
+    return (
+      <div className="min-h-[100dvh] w-full bg-slate-950 flex items-center justify-center sm:p-4 relative overflow-hidden select-none">
+        {/* Ambient blurred backdrop on larger screens */}
+        <div
+          className="hidden sm:block absolute inset-0 bg-cover bg-center blur-2xl scale-110 opacity-30 pointer-events-none"
+          style={{ backgroundImage: `url(${brandSplashImage})` }}
+        />
+
+        {/* Mobile-proportioned full vertical artwork screen (edge-to-edge on mobile) */}
+        <div
+          className="relative z-10 w-full min-h-[100dvh] sm:min-h-[760px] sm:h-[92dvh] sm:max-h-[900px] sm:max-w-[430px] sm:rounded-[38px] sm:border sm:border-slate-800/90 sm:shadow-2xl overflow-hidden flex flex-col justify-between p-5 sm:p-6 bg-slate-950"
+          style={{
+            backgroundImage: `url(${brandSplashImage})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center'
+          }}
+        >
+          {/* Subtle top & bottom dark vignette so badges and buttons remain crisp without hiding the logo artwork */}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-slate-950/60 pointer-events-none" />
+
+          {/* Top Bar: SUPERMERCADO OFICIAL & ABERTO/FECHADO */}
+          <div className="relative z-10 flex items-center justify-between pt-1">
+            <span
+              className="text-[11px] font-black uppercase tracking-wide px-3.5 py-1.5 rounded-full border text-white shadow-md backdrop-blur-sm"
+              style={{
+                backgroundColor: `${primaryBrandColor}80`,
+                borderColor: tertiaryBrandColor || primaryBrandColor
+              }}
+            >
+              Supermercado Oficial
+            </span>
+
+            {storeOperatingStatus && (
+              <span
+                className={`text-[11px] font-black uppercase px-3 py-1.5 rounded-full shadow-md ${
+                  storeOperatingStatus.isOpen
+                    ? 'bg-emerald-500/95 text-white'
+                    : 'bg-amber-500/95 text-slate-950'
+                }`}
+              >
+                {storeOperatingStatus.isOpen ? '● Aberto' : '○ Fechado'}
+              </span>
+            )}
+          </div>
+
+          {/* Center: Clean & unobstructed when store has a vertical splash image; show logo fallback only if no custom splash */}
+          <div className="relative z-10 text-center flex flex-col items-center my-auto py-4">
+            {!hasCustomSplash && targetStore.logoUrl && (
+              <div
+                className="mb-4 p-3 rounded-3xl bg-slate-950/75 backdrop-blur-md border shadow-2xl"
+                style={{ borderColor: `${primaryBrandColor}60` }}
+              >
+                <img
+                  src={targetStore.logoUrl}
+                  alt={targetStoreName}
+                  className="max-h-28 max-w-[220px] object-contain mx-auto rounded-xl"
+                />
+              </div>
+            )}
+            {!hasCustomSplash && !targetStore.logoUrl && (
+              <h1 className="text-3xl font-black text-white drop-shadow-2xl tracking-tight mb-3">
+                {targetStoreName}
+              </h1>
+            )}
+
+            {/* Floating Operating Hours pill */}
+            {storeOperatingStatus && (
+              <div
+                className="px-4 py-1.5 rounded-full border backdrop-blur-md shadow-xl"
+                style={{
+                  backgroundColor: 'rgba(15, 23, 42, 0.78)',
+                  borderColor: tertiaryBrandColor || 'rgba(255, 255, 255, 0.2)'
+                }}
+              >
+                <p className="text-xs text-emerald-300 font-bold flex items-center justify-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{storeOperatingStatus.todaySchedule}</span>
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Actions: Exact match to preview buttons + color dots */}
+          <div className="relative z-10 space-y-2.5 pb-1">
+            <button
+              type="button"
+              onClick={() => {
+                handleSwitchTab('login');
+                setShowAuthForm(true);
+              }}
+              className="w-full py-3.5 rounded-2xl text-sm font-black text-white shadow-lg flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+              style={{
+                backgroundColor: primaryBrandColor,
+                boxShadow: `0 6px 18px ${primaryBrandColor}65`
+              }}
+            >
+              <span>Entrar na Minha Conta</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                handleSwitchTab('register');
+                setShowAuthForm(true);
+              }}
+              className="w-full py-3 rounded-2xl text-xs font-extrabold bg-slate-950/80 backdrop-blur-sm border flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+              style={{
+                borderColor: secondaryBrandColor,
+                color: secondaryBrandColor
+              }}
+            >
+              <span>Criar Cadastro no Supermercado</span>
+            </button>
+
+            {/* Store palette dots */}
+            <div className="flex items-center justify-center gap-1.5 pt-1.5">
+              {paletteDots.map((color, idx) => (
+                <span
+                  key={`${color}-${idx}`}
+                  className="w-3 h-3 rounded-full border border-white/25 shadow-sm"
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+            </div>
+
+            {/* Subtle store switch link */}
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={handleClearStoreContext}
+                className="text-[11px] text-slate-400/90 hover:text-white font-medium transition-colors cursor-pointer"
+                title="Desvincular deste supermercado e escolher outro"
+              >
+                Trocar de supermercado
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div 
       className="min-h-screen flex flex-col justify-center items-center p-3 sm:p-6 relative overflow-x-hidden bg-slate-950"
@@ -528,8 +731,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         backgroundAttachment: 'fixed'
       }}
     >
-      {/* High-contrast backdrop overlay to preserve text readability */}
-      <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-md pointer-events-none" />
+      {/* High-contrast backdrop overlay — softer for branded stores so the saved supermarket artwork stays clearly visible */}
+      <div
+        className={`absolute inset-0 pointer-events-none ${
+          targetStore ? 'bg-slate-950/60 backdrop-blur-[2px]' : 'bg-slate-950/85 backdrop-blur-md'
+        }`}
+      />
 
       {/* Decorative ambient lighting based on store colors (supports 4+ colors) */}
       <div 
@@ -547,27 +754,44 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       {/* Main Container - Focused, clean and centered card */}
       <div 
-        className="w-full max-w-md bg-slate-900/95 backdrop-blur-2xl border rounded-3xl shadow-2xl relative z-10 overflow-hidden"
-        style={{ borderColor: targetStore ? `${tertiaryBrandColor}40` : 'rgba(30, 41, 59, 0.9)' }}
+        className="w-full max-w-md bg-slate-900/90 backdrop-blur-xl border rounded-3xl shadow-2xl relative z-10 overflow-hidden"
+        style={{ borderColor: targetStore ? `${tertiaryBrandColor}50` : 'rgba(30, 41, 59, 0.9)' }}
       >
         <div className="p-6 sm:p-8">
           
           {/* Header */}
           <div className="text-center mb-6">
             <div className="flex flex-col items-center mb-2">
-              {targetStore && (
-                <button
-                  type="button"
-                  onClick={handleClearStoreContext}
-                  className="mb-3 text-[11px] text-sky-400 hover:text-sky-300 font-bold flex items-center gap-1.5 bg-slate-950/80 hover:bg-slate-800 border border-sky-500/30 px-3.5 py-1.5 rounded-full transition-all cursor-pointer shadow-md"
-                  title="Sair desta loja e ir para a tela de login geral"
-                >
-                  <span>← Voltar ao Login Geral / Administrador</span>
-                </button>
-              )}
-
-              {/* O quadrado avulso e o nome foram ocultados para a loja do cliente conforme solicitado, deixando a imagem splash vertical com a logo oficial em destaque integral */}
-              {!targetStore && (
+              {targetStore ? (
+                <>
+                  {step === 'auth' && (
+                    <div className="w-full flex justify-start mb-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAuthForm(false)}
+                        className="text-xs font-bold text-slate-300 hover:text-white px-3 py-1.5 rounded-full bg-slate-950/80 border border-slate-700/80 hover:border-slate-500 transition-all cursor-pointer"
+                      >
+                        ← Voltar
+                      </button>
+                    </div>
+                  )}
+                  {targetStore.logoUrl && (
+                    <div
+                      className="mb-3 p-2 rounded-2xl bg-slate-950/80 border shadow-lg max-w-[180px]"
+                      style={{ borderColor: `${primaryBrandColor}50` }}
+                    >
+                      <img
+                        src={targetStore.logoUrl}
+                        alt={targetStoreName}
+                        className="max-h-16 max-w-[160px] object-contain mx-auto rounded-lg"
+                      />
+                    </div>
+                  )}
+                  <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
+                    {targetStoreName}
+                  </h2>
+                </>
+              ) : (
                 <>
                   <div className="inline-flex p-3 rounded-2xl bg-gradient-to-tr from-sky-500 to-blue-600 shadow-lg shadow-sky-500/20 mb-3">
                     <Store className="w-8 h-8 text-white" />
@@ -578,7 +802,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </>
               )}
 
-              <p className="text-xs text-slate-400 mt-0.5 max-w-xs">
+              <p className="text-xs text-slate-300 mt-0.5 max-w-xs">
                 {targetStore ? 'Acesse sua conta ou cadastre-se para aproveitar as ofertas' : 'Portal de Acesso: Clientes, Supermercados e Admin Geral'}
               </p>
 
@@ -1278,6 +1502,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             )}
           </>
         )}
+
+          {targetStore && (
+            <div className="mt-6 pt-3 border-t border-slate-800/70 text-center">
+              <button
+                type="button"
+                onClick={handleClearStoreContext}
+                className="text-[11px] text-slate-400 hover:text-slate-200 font-medium transition-colors cursor-pointer"
+                title="Desvincular deste supermercado e escolher outro"
+              >
+                Trocar de supermercado
+              </button>
+            </div>
+          )}
 
           </div>
         </div>

@@ -97,3 +97,90 @@ export function getStoreFromUrl(): string | null {
   return null;
 }
 
+const REMEMBERED_STORE_ID_KEY = 'promoMarketLastStore';
+const REMEMBERED_STORE_DETAILS_KEY = 'promoMarketLastStoreDetails';
+
+/**
+ * Persists the supermarket ID and a lightweight branding snapshot (logo, splash image, colors, hours)
+ * so linked QR-code customers always return directly to their supermarket's branded login screen.
+ */
+export function saveRememberedStore(
+  storeId: string,
+  store?: Partial<SupermarketDetails> | null
+): void {
+  if (typeof window === 'undefined' || !storeId || storeId === 'all') return;
+  try {
+    localStorage.setItem(REMEMBERED_STORE_ID_KEY, storeId);
+    if (store) {
+      const snapshot: Partial<SupermarketDetails> = {
+        uid: store.uid || storeId,
+        supermercadoId: store.supermercadoId || store.uid || storeId,
+        nomeFantasia: store.nomeFantasia,
+        razaoSocial: store.razaoSocial,
+        logoUrl: store.logoUrl,
+        splashImageUrl: store.splashImageUrl,
+        splashVideoUrl: store.splashVideoUrl,
+        enableSplashVideo: store.enableSplashVideo,
+        primaryColor: store.primaryColor,
+        secondaryColor: store.secondaryColor,
+        tertiaryColor: store.tertiaryColor,
+        quaternaryColor: store.quaternaryColor,
+        brandColors: store.brandColors,
+        horarioSegSex: store.horarioSegSex,
+        horarioSabado: store.horarioSabado,
+        horarioDomingo: store.horarioDomingo,
+        horarioObservacoes: store.horarioObservacoes,
+        aceitaCompraOnline: store.aceitaCompraOnline
+      };
+      try {
+        localStorage.setItem(REMEMBERED_STORE_DETAILS_KEY, JSON.stringify(snapshot));
+      } catch {
+        const lightSnapshot: Partial<SupermarketDetails> = {
+          ...snapshot,
+          splashImageUrl: snapshot.splashImageUrl && !snapshot.splashImageUrl.startsWith('data:')
+            ? snapshot.splashImageUrl
+            : undefined,
+          logoUrl: snapshot.logoUrl && !snapshot.logoUrl.startsWith('data:')
+            ? snapshot.logoUrl
+            : undefined
+        };
+        try {
+          localStorage.setItem(REMEMBERED_STORE_DETAILS_KEY, JSON.stringify(lightSnapshot));
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
+export function getRememberedStoreId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = localStorage.getItem(REMEMBERED_STORE_ID_KEY);
+    if (!val || val === 'all' || val === 'undefined' || val === 'null') return null;
+    return val.trim();
+  } catch {
+    return null;
+  }
+}
+
+export function getRememberedStoreDetails(): SupermarketDetails | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(REMEMBERED_STORE_DETAILS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && (parsed.supermercadoId || parsed.uid)) {
+      return parsed as SupermarketDetails;
+    }
+  } catch {}
+  return null;
+}
+
+export function clearRememberedStore(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(REMEMBERED_STORE_ID_KEY);
+    localStorage.removeItem(REMEMBERED_STORE_DETAILS_KEY);
+  } catch {}
+}
+
