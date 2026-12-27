@@ -1821,6 +1821,9 @@ Crie um texto chamativo para a oferta do produto:
       input: prompt,
       system_instruction:
         "Responda sempre em português do Brasil com textos curtos, diretos e persuasivos para ofertas de supermercado.",
+      generation_config: {
+        thinking_level: "minimal",
+      },
       store: false,
       response_format: {
         type: "text",
@@ -1898,6 +1901,9 @@ app.post("/api/ai/suggest-recipes", async (req: Request, res: Response) => {
       input: prompt,
       system_instruction:
         "Responda sempre em português do Brasil com instruções práticas, claras e apetitosas.",
+      generation_config: {
+        thinking_level: "minimal",
+      },
       store: false,
       response_format: {
         type: "text",

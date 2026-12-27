@@ -867,23 +867,40 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     setIsGeneratingAI(true);
     setAiCopyFeedback(null);
     try {
-      const res = await fetch('/api/ai/generate-copy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          category,
-          originalPrice,
-          promoPrice,
-          unit
-        })
+      const payload = JSON.stringify({
+        title,
+        category,
+        originalPrice,
+        promoPrice,
+        unit
       });
 
-      const contentType = res.headers.get('content-type') || '';
+      let res = await fetch('/api/ai/generate-copy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload
+      });
+
+      let contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
+        res = await fetch('/.netlify/functions/generate-copy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload
+        });
+        contentType = res.headers.get('content-type') || '';
+      }
+
+      if (!contentType.includes('application/json')) {
+        const reason =
+          res.status === 404
+            ? 'Função não encontrada no Netlify (404). Confirme se enviou o código atualizado com a pasta netlify/functions para o GitHub e fez novo deploy.'
+            : res.status === 502 || res.status === 504
+              ? `Tempo limite ou erro na função do Netlify (HTTP ${res.status}). Verifique os logs em Logs > Functions no Netlify.`
+              : `O servidor respondeu em HTML (HTTP ${res.status}) em vez de JSON. Verifique em Functions no painel do Netlify se "generate-copy" aparece publicada.`;
         setAiCopyFeedback({
           type: 'error',
-          text: 'O serviço de IA não respondeu em JSON. Verifique se o deploy do Netlify incluiu as Functions e a variável GEMINI_API_KEY.'
+          text: reason
         });
         return;
       }
@@ -892,7 +909,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       if (!res.ok) {
         setAiCopyFeedback({
           type: 'error',
-          text: data?.error || 'Não foi possível gerar o texto com IA agora.'
+          text: data?.error || `Não foi possível gerar o texto com IA (HTTP ${res.status}).`
         });
         return;
       }

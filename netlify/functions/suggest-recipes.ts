@@ -98,6 +98,9 @@ export default async function handler(req: Request): Promise<Response> {
       input: prompt,
       system_instruction:
         "Responda sempre em português do Brasil com instruções práticas, claras e apetitosas.",
+      generation_config: {
+        thinking_level: "minimal",
+      },
       store: false,
       response_format: {
         type: "text",

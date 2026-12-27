@@ -97,6 +97,9 @@ Crie um texto chamativo para a oferta do produto:
       input: prompt,
       system_instruction:
         "Responda sempre em português do Brasil com textos curtos, diretos e persuasivos para ofertas de supermercado.",
+      generation_config: {
+        thinking_level: "minimal",
+      },
       store: false,
       response_format: {
         type: "text",

@@ -24,19 +24,34 @@ export const AIRecipeModal: React.FC<AIRecipeModalProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/ai/suggest-recipes', {
+      const payload = JSON.stringify({ promotions });
+      let res = await fetch('/api/ai/suggest-recipes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ promotions })
+        body: payload
       });
-      const contentType = res.headers.get('content-type') || '';
+      let contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        setError('O serviço de IA não respondeu em JSON. Verifique as Functions e a variável GEMINI_API_KEY no Netlify.');
+        res = await fetch('/.netlify/functions/suggest-recipes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload
+        });
+        contentType = res.headers.get('content-type') || '';
+      }
+      if (!contentType.includes('application/json')) {
+        const reason =
+          res.status === 404
+            ? 'Função de receitas não encontrada no Netlify (404). Envie o código atualizado com netlify/functions e refaça o deploy.'
+            : res.status === 502 || res.status === 504
+              ? `Tempo limite ou erro na função do Netlify (HTTP ${res.status}). Verifique Logs > Functions no Netlify.`
+              : `O servidor respondeu em HTML (HTTP ${res.status}) em vez de JSON. Verifique se "suggest-recipes" está publicada no Netlify.`;
+        setError(reason);
         return;
       }
       const data = await res.json();
       if (!res.ok) {
-        setError(data?.error || 'Não foi possível gerar a receita agora.');
+        setError(data?.error || `Não foi possível gerar a receita agora (HTTP ${res.status}).`);
         return;
       }
       setRecipe(data);
