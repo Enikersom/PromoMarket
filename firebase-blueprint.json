@@ -136,6 +136,31 @@
         "criadoEm": { "type": "string" }
       },
       "required": ["supermercadoId", "nome", "preco"]
+    },
+    "admin_messages": {
+      "title": "AdminMessages",
+      "description": "Broadcast notifications sent to all registered supermarkets whenever the General Admin updates system data or publishes announcements",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "category": {
+          "type": "string",
+          "enum": ["tenant_created", "tenant_updated", "tenant_deleted", "security_password", "backup_restored", "data_migrated", "manual_announcement"]
+        },
+        "author": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "targetStoreIds": { "type": "array" },
+        "readByStoreIds": { "type": "array" }
+      },
+      "required": ["id", "title", "message", "category", "author", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admin_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/admin_messages" },
+      "description": "Real-time notifications broadcast by the General Admin to all registered supermarkets"
     }
   }
 }

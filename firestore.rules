@@ -26,6 +26,9 @@ service cloud.firestore {
     match /admin/{adminId} {
       allow read, write: if true;
     }
+    match /admin_messages/{messageId} {
+      allow read, write: if true;
+    }
     match /{document=**} {
       allow read, write: if true;
     }

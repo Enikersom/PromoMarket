@@ -41,14 +41,21 @@ import {
   X,
   Volume2,
   VolumeX,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Bell
 } from 'lucide-react';
-import { PromotionItem, Category, Order, OrderStatus, Encarte, UserProfile, SupermarketDetails } from '../types';
+import { PromotionItem, Category, Order, OrderStatus, Encarte, UserProfile, SupermarketDetails, AdminBroadcastMessage } from '../types';
 import { extractDirectImageUrl, getCategoryFallbackImage } from '../utils/image';
 import { getStoreOperatingStatus } from '../utils/storeHours';
 import { playNotificationSound } from '../utils/sound';
 import { QRCodeModal } from './QRCodeModal';
-import { updateTenantInFirestore, saveSupermarketDetailsToFirestore } from '../lib/firebase';
+import {
+  updateTenantInFirestore,
+  saveSupermarketDetailsToFirestore,
+  subscribeToAdminMessages,
+  markAdminMessageAsRead,
+  markAllAdminMessagesAsRead
+} from '../lib/firebase';
 import { StoreSettingsTab } from './StoreSettingsTab';
 
 interface ManagerDashboardProps {
@@ -105,9 +112,73 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const [copiedStoreLink, setCopiedStoreLink] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
+  // Real-time Admin Geral broadcast notifications
+  const [adminMessages, setAdminMessages] = useState<AdminBroadcastMessage[]>([]);
+  const [isAdminMsgModalOpen, setIsAdminMsgModalOpen] = useState(false);
+  const [liveAdminAlert, setLiveAdminAlert] = useState<AdminBroadcastMessage | null>(null);
+  const hasLoadedAdminMsgsRef = React.useRef(false);
+  const knownAdminMsgIdsRef = React.useRef<Set<string>>(new Set());
+
   // Dynamic store identification based on target supermarket or current user
   const activeStoreId = targetSupermarket?.supermercadoId || targetSupermarket?.uid || currentUser?.supermercadoId || (currentUser?.role === 'supermercado' ? currentUser.uid : '') || '';
   const activeStoreName = targetSupermarket?.nomeFantasia || targetSupermarket?.razaoSocial || currentUser?.nomeFantasia || currentUser?.razaoSocial || currentUser?.nome || 'Supermercado';
+
+  React.useEffect(() => {
+    const unsubscribe = subscribeToAdminMessages((msgs) => {
+      if (!hasLoadedAdminMsgsRef.current) {
+        hasLoadedAdminMsgsRef.current = true;
+        msgs.forEach((m) => knownAdminMsgIdsRef.current.add(m.id));
+        setAdminMessages(msgs);
+        return;
+      }
+
+      const newlyArrived = msgs.find((m) => !knownAdminMsgIdsRef.current.has(m.id));
+      msgs.forEach((m) => knownAdminMsgIdsRef.current.add(m.id));
+      setAdminMessages(msgs);
+
+      if (newlyArrived) {
+        setLiveAdminAlert(newlyArrived);
+        try {
+          playNotificationSound();
+        } catch {}
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const unreadAdminMessages = React.useMemo(() => {
+    if (!activeStoreId) return adminMessages;
+    return adminMessages.filter(
+      (msg) => !(Array.isArray(msg.readByStoreIds) && msg.readByStoreIds.includes(activeStoreId))
+    );
+  }, [adminMessages, activeStoreId]);
+
+  const handleMarkAdminMsgRead = async (msgId: string) => {
+    if (!activeStoreId) return;
+    setAdminMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? { ...m, readByStoreIds: Array.from(new Set([...(m.readByStoreIds || []), activeStoreId])) }
+          : m
+      )
+    );
+    if (liveAdminAlert?.id === msgId) setLiveAdminAlert(null);
+    await markAdminMessageAsRead(msgId, activeStoreId);
+  };
+
+  const handleMarkAllAdminMsgsRead = async () => {
+    if (!activeStoreId || unreadAdminMessages.length === 0) return;
+    const unreadIds = unreadAdminMessages.map((m) => m.id);
+    setAdminMessages((prev) =>
+      prev.map((m) =>
+        unreadIds.includes(m.id)
+          ? { ...m, readByStoreIds: Array.from(new Set([...(m.readByStoreIds || []), activeStoreId])) }
+          : m
+      )
+    );
+    setLiveAdminAlert(null);
+    await markAllAdminMessagesAsRead(unreadIds, activeStoreId);
+  };
 
   // Form State for Promotion
   const [title, setTitle] = useState('');
@@ -902,6 +973,53 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
         </div>
       )}
 
+      {/* Live / Unread Admin Geral Broadcast Alert Banner */}
+      {(liveAdminAlert || unreadAdminMessages.length > 0) && (() => {
+        const displayMsg = liveAdminAlert || unreadAdminMessages[0];
+        return (
+          <div className="p-4 bg-gradient-to-r from-amber-500/20 via-slate-900 to-rose-500/15 border border-amber-500/50 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xl">
+            <div className="flex items-start space-x-3 min-w-0">
+              <div className="p-2.5 rounded-2xl bg-amber-500/20 border border-amber-500/40 text-amber-300 shrink-0">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    Aviso do Admin Geral
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {new Date(displayMsg.createdAt).toLocaleString('pt-BR')}
+                  </span>
+                  {unreadAdminMessages.length > 1 && (
+                    <span className="text-[10px] font-bold text-rose-300">
+                      +{unreadAdminMessages.length - 1} não lido(s)
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-black text-white mt-0.5">{displayMsg.title}</p>
+                <p className="text-xs text-slate-200 mt-0.5 break-words">{displayMsg.message}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={() => setIsAdminMsgModalOpen(true)}
+                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 transition-all cursor-pointer"
+              >
+                Ver Todos ({adminMessages.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMarkAdminMsgRead(displayMsg.id)}
+                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black transition-all cursor-pointer"
+              >
+                Entendi
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Top Header & KPI Bar */}
       <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-2xl space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4 relative">
@@ -933,12 +1051,32 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             </div>
           </div>
 
-          {/* Menu Sanduíche para Otimização Visual do Painel */}
-          <div className="relative shrink-0">
+          {/* Ações do Topo: Avisos do Admin Geral + Menu Sanduíche */}
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              id="btn-menu-sanduiche"
-              onClick={() => setIsMenuOpen((prev) => !prev)}
+              onClick={() => setIsAdminMsgModalOpen(true)}
+              className={`relative flex items-center space-x-2 px-3.5 py-2.5 rounded-2xl text-xs font-black transition-all shadow-xl cursor-pointer border ${
+                unreadAdminMessages.length > 0
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-500/50 hover:bg-amber-500/30'
+                  : 'bg-slate-950 text-slate-300 border-slate-800 hover:text-white hover:bg-slate-900'
+              }`}
+              title="Avisos enviados pelo Administrador Geral"
+            >
+              <Bell className={`w-4 h-4 ${unreadAdminMessages.length > 0 ? 'text-amber-300 animate-bounce' : 'text-slate-400'}`} />
+              <span className="hidden sm:inline">Avisos</span>
+              {unreadAdminMessages.length > 0 && (
+                <span className="px-1.5 py-0.5 min-w-[20px] rounded-full bg-rose-500 text-white text-[10px] font-black leading-none text-center">
+                  {unreadAdminMessages.length}
+                </span>
+              )}
+            </button>
+
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                id="btn-menu-sanduiche"
+                onClick={() => setIsMenuOpen((prev) => !prev)}
               className={`flex items-center space-x-2.5 px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-black transition-all shadow-xl cursor-pointer border ${
                 isMenuOpen
                   ? 'bg-sky-500 text-white border-sky-400 shadow-sky-500/30 ring-2 ring-sky-400/40'
@@ -1193,6 +1331,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                 </div>
               </>
             )}
+            </div>
           </div>
         </div>
 
@@ -2315,6 +2454,98 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
         supermarket={currentStoreDetails}
         customStoreUrl={storeDirectUrl}
       />
+
+      {/* Modal de Avisos e Comunicados do Administrador Geral */}
+      {isAdminMsgModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="p-5 border-b border-slate-800 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300">
+                  <Bell className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white">Avisos do Administrador Geral</h3>
+                  <p className="text-[11px] text-slate-400">
+                    {unreadAdminMessages.length > 0
+                      ? `${unreadAdminMessages.length} mensagem(ns) não lida(s)`
+                      : 'Todas as mensagens foram lidas'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAdminMsgModalOpen(false)}
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-all cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-3 flex-1">
+              {adminMessages.length === 0 ? (
+                <div className="text-center py-10 text-slate-400 text-xs">
+                  Nenhum comunicado enviado pelo Administrador Geral até o momento.
+                </div>
+              ) : (
+                adminMessages.map((msg) => {
+                  const isRead = Boolean(activeStoreId && Array.isArray(msg.readByStoreIds) && msg.readByStoreIds.includes(activeStoreId));
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`p-4 rounded-2xl border space-y-1.5 ${
+                        isRead
+                          ? 'bg-slate-950/60 border-slate-800/80'
+                          : 'bg-amber-500/10 border-amber-500/40'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-black text-white">{msg.title}</span>
+                          {!isRead && (
+                            <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500 text-slate-950">
+                              Nova
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {new Date(msg.createdAt).toLocaleString('pt-BR')}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-200 leading-relaxed break-words">
+                        {msg.message}
+                      </p>
+                      {!isRead && activeStoreId && (
+                        <div className="pt-1 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleMarkAdminMsgRead(msg.id)}
+                            className="text-[11px] font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                          >
+                            Marcar como lida
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {unreadAdminMessages.length > 0 && activeStoreId && (
+              <div className="p-4 border-t border-slate-800 flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleMarkAllAdminMsgsRead}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black transition-all cursor-pointer"
+                >
+                  Marcar todas como lidas
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
     </div>
   );

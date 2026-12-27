@@ -160,8 +160,28 @@ export interface Order {
   notes?: string;
 }
 
+export type AdminMessageCategory =
+  | 'tenant_created'
+  | 'tenant_updated'
+  | 'tenant_deleted'
+  | 'security_password'
+  | 'backup_restored'
+  | 'data_migrated'
+  | 'manual_announcement';
+
+export interface AdminBroadcastMessage {
+  id: string;
+  title: string;
+  message: string;
+  category: AdminMessageCategory;
+  author: string;
+  createdAt: string;
+  targetStoreIds?: string[];
+  readByStoreIds?: string[];
+}
+
 export interface RealtimeEvent {
-  type: 'PROMOTION_CREATED' | 'PROMOTION_UPDATED' | 'PROMOTION_DELETED' | 'ORDER_CREATED' | 'ORDER_STATUS_CHANGED' | 'FLASH_BANNER_UPDATE' | 'ENCARTE_UPDATED' | 'TENANT_DELETED' | 'TENANT_UPDATED' | 'CONNECTED';
+  type: 'PROMOTION_CREATED' | 'PROMOTION_UPDATED' | 'PROMOTION_DELETED' | 'ORDER_CREATED' | 'ORDER_STATUS_CHANGED' | 'FLASH_BANNER_UPDATE' | 'ENCARTE_UPDATED' | 'TENANT_DELETED' | 'TENANT_UPDATED' | 'ADMIN_MESSAGE' | 'CONNECTED';
   data?: any;
   timestamp: string;
   message?: string;

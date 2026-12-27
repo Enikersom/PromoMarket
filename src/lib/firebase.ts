@@ -13,7 +13,9 @@ import {
   onSnapshot,
   query,
   orderBy,
-  where
+  where,
+  limit,
+  arrayUnion
 } from "firebase/firestore";
 import {
   getAuth,
@@ -29,7 +31,7 @@ import {
   User as FirebaseUser
 } from "firebase/auth";
 import firebaseConfig from "../../firebase-applet-config.json";
-import { PromotionItem, Order, OrderStatus, UserProfile, SupermarketDetails, Encarte } from "../types";
+import { PromotionItem, Order, OrderStatus, UserProfile, SupermarketDetails, Encarte, AdminBroadcastMessage, AdminMessageCategory } from "../types";
 import { INITIAL_PROMOTIONS, INITIAL_ORDERS } from "../initialData";
 import { extractDirectImageUrl, getCategoryFallbackImage } from "../utils/image";
 
@@ -58,6 +60,54 @@ const PROMOTIONS_COLLECTION = "promotions";
 const ORDERS_COLLECTION = "orders";
 const USERS_COLLECTION = "users";
 const ENCARTES_COLLECTION = "encartes";
+const ADMIN_MESSAGES_COLLECTION = "admin_messages";
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+function logFirestoreError(error: unknown, operationType: OperationType, path: string | null): FirestoreErrorInfo {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData?.map(provider => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  return errInfo;
+}
 
 export {
   signInWithPopup,
@@ -1416,4 +1466,112 @@ export async function changeTenantPasswordInFirestore(tenantId: string, newPassw
   return success;
 }
 
+const ADMIN_TITLE_MAX_LEN = 140;
+const ADMIN_MESSAGE_MAX_LEN = 1000;
+const ADMIN_AUTHOR_MAX_LEN = 100;
 
+/**
+ * Broadcasts a notification message from the General Admin to all registered supermarkets.
+ * Respects blueprint maxLength boundaries and stores target store IDs for delivery tracking.
+ */
+export async function broadcastAdminMessageToAllStores(input: {
+  title: string;
+  message: string;
+  category: AdminMessageCategory;
+  author?: string;
+  targetStoreIds?: string[];
+}): Promise<AdminBroadcastMessage | null> {
+  const id = `adm_msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `${ADMIN_MESSAGES_COLLECTION}/${id}`;
+  try {
+    let targetStoreIds = input.targetStoreIds;
+    if (!targetStoreIds) {
+      try {
+        const snap = await getDocs(collection(db, "supermercados"));
+        targetStoreIds = snap.docs
+          .map((d) => {
+            const data = d.data() as any;
+            return String(data?.supermercadoId || data?.uid || d.id).trim();
+          })
+          .filter(Boolean)
+          .slice(0, 500);
+      } catch {
+        targetStoreIds = [];
+      }
+    }
+
+    const payload: AdminBroadcastMessage = {
+      id: id.slice(0, 120),
+      title: String(input.title || "Atualização do Administrador Geral").trim().slice(0, ADMIN_TITLE_MAX_LEN),
+      message: String(input.message || "Uma alteração foi realizada no sistema.").trim().slice(0, ADMIN_MESSAGE_MAX_LEN),
+      category: input.category,
+      author: String(input.author || "Administrador Geral").trim().slice(0, ADMIN_AUTHOR_MAX_LEN),
+      createdAt: new Date().toISOString().slice(0, 40),
+      targetStoreIds: Array.from(new Set(targetStoreIds)),
+      readByStoreIds: []
+    };
+
+    await setDoc(doc(db, ADMIN_MESSAGES_COLLECTION, payload.id), payload);
+    return payload;
+  } catch (error) {
+    logFirestoreError(error, OperationType.WRITE, path);
+    return null;
+  }
+}
+
+/**
+ * Real-time subscription to General Admin broadcast messages (bounded to latest 30 for quota efficiency).
+ */
+export function subscribeToAdminMessages(
+  callback: (messages: AdminBroadcastMessage[]) => void
+): () => void {
+  const q = query(
+    collection(db, ADMIN_MESSAGES_COLLECTION),
+    orderBy("createdAt", "desc"),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => {
+        const data = d.data() as AdminBroadcastMessage;
+        return {
+          ...data,
+          id: data.id || d.id,
+          readByStoreIds: Array.isArray(data.readByStoreIds) ? data.readByStoreIds : [],
+          targetStoreIds: Array.isArray(data.targetStoreIds) ? data.targetStoreIds : []
+        };
+      });
+      callback(list);
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, ADMIN_MESSAGES_COLLECTION);
+      callback([]);
+    }
+  );
+}
+
+/**
+ * Marks a single Admin broadcast message as read by the given supermarket ID.
+ */
+export async function markAdminMessageAsRead(messageId: string, storeId: string): Promise<void> {
+  if (!messageId || !storeId) return;
+  const path = `${ADMIN_MESSAGES_COLLECTION}/${messageId}`;
+  try {
+    await updateDoc(doc(db, ADMIN_MESSAGES_COLLECTION, messageId), {
+      readByStoreIds: arrayUnion(storeId)
+    });
+  } catch (error) {
+    logFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Marks multiple Admin broadcast messages as read by the given supermarket ID.
+ */
+export async function markAllAdminMessagesAsRead(messageIds: string[], storeId: string): Promise<void> {
+  if (!storeId || !Array.isArray(messageIds) || messageIds.length === 0) return;
+  for (const id of messageIds) {
+    await markAdminMessageAsRead(id, storeId);
+  }
+}

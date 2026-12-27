@@ -22,9 +22,11 @@ import {
   Database,
   FileSpreadsheet,
   Download,
-  Upload
+  Upload,
+  Bell,
+  Send
 } from 'lucide-react';
-import { SupermarketDetails } from '../types';
+import { SupermarketDetails, AdminBroadcastMessage, AdminMessageCategory } from '../types';
 import { QRCodeModal } from './QRCodeModal';
 import { 
   getTenantsFromFirestore, 
@@ -33,7 +35,9 @@ import {
   deleteTenantFromFirestore, 
   getAdminPasswordFromFirestore, 
   setAdminPasswordInFirestore,
-  restoreBackupToFirestore
+  restoreBackupToFirestore,
+  broadcastAdminMessageToAllStores,
+  subscribeToAdminMessages
 } from '../lib/firebase';
 
 interface AdminGeneralDashboardProps {
@@ -84,6 +88,70 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
   const [deletingTenant, setDeletingTenant] = useState<boolean>(false);
   const [isRestoringData, setIsRestoringData] = useState<boolean>(false);
   const [restoreMsg, setRestoreMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Admin Broadcast Notifications State
+  const [broadcastHistory, setBroadcastHistory] = useState<AdminBroadcastMessage[]>([]);
+  const [manualTitle, setManualTitle] = useState<string>('');
+  const [manualMessage, setManualMessage] = useState<string>('');
+  const [sendingBroadcast, setSendingBroadcast] = useState<boolean>(false);
+  const [broadcastStatus, setBroadcastStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAdminMessages((msgs) => {
+      setBroadcastHistory(msgs);
+    });
+    return unsubscribe;
+  }, []);
+
+  const notifyAllSupermarkets = async (
+    title: string,
+    message: string,
+    category: AdminMessageCategory
+  ) => {
+    const storeIds = tenants
+      .map((t) => String(t.supermercadoId || (t as any).uid || (t as any).id || '').trim())
+      .filter(Boolean);
+    await broadcastAdminMessageToAllStores({
+      title,
+      message,
+      category,
+      author: 'Administrador Geral',
+      targetStoreIds: storeIds.length > 0 ? storeIds : undefined
+    });
+  };
+
+  const handleSendManualBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualMessage.trim()) {
+      setBroadcastStatus({ type: 'error', text: 'Escreva a mensagem antes de enviar.' });
+      return;
+    }
+    setSendingBroadcast(true);
+    setBroadcastStatus(null);
+    try {
+      const result = await broadcastAdminMessageToAllStores({
+        title: manualTitle.trim() || 'Comunicado do Administrador Geral',
+        message: manualMessage.trim(),
+        category: 'manual_announcement',
+        author: 'Administrador Geral',
+        targetStoreIds: tenants
+          .map((t) => String(t.supermercadoId || (t as any).uid || (t as any).id || '').trim())
+          .filter(Boolean)
+      });
+      if (result) {
+        setManualTitle('');
+        setManualMessage('');
+        setBroadcastStatus({
+          type: 'success',
+          text: `Mensagem enviada em tempo real para ${tenants.length} supermercado(s) cadastrado(s)!`
+        });
+      } else {
+        setBroadcastStatus({ type: 'error', text: 'Não foi possível enviar a mensagem agora.' });
+      }
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
 
   const fetchTenants = async () => {
     setLoading(true);
@@ -249,7 +317,13 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
         }
 
         if (created) {
-          setContractMsg({ type: 'success', text: 'Inquilino cadastrado com sucesso!' });
+          const createdName = created.nomeFantasia || nomeFantasia || razaoSocial || 'Novo Supermercado';
+          await notifyAllSupermarkets(
+            'Novo supermercado cadastrado',
+            `O Administrador Geral cadastrou o supermercado "${createdName}" na plataforma PromoMarket.`,
+            'tenant_created'
+          );
+          setContractMsg({ type: 'success', text: 'Inquilino cadastrado com sucesso! Todos os supermercados foram notificados.' });
           await fetchTenants();
           selectTenantForEdit(created);
         } else {
@@ -301,7 +375,34 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
         // Atualiza diretamente no Firestore (essencial no Netlify)
         await updateTenantInFirestore(targetId, payload);
 
-        setContractMsg({ type: 'success', text: 'Informações e status da empresa atualizados com sucesso!' });
+        // Identifica exatamente o que o Admin Geral alterou para incluir na notificação
+        const changedFields: string[] = [];
+        if ((selectedTenant.nomeFantasia || '') !== (nomeFantasia || '')) changedFields.push('nome fantasia');
+        if ((selectedTenant.razaoSocial || '') !== (razaoSocial || '')) changedFields.push('razão social');
+        if ((selectedTenant.cnpj || '') !== (cnpj || '')) changedFields.push('CNPJ');
+        if ((selectedTenant.phone || '') !== (phone || '')) changedFields.push('telefone');
+        if (((selectedTenant as any).email || '') !== (email || '')) changedFields.push('e-mail');
+        if ((selectedTenant.cidade || '') !== (cidade || '') || (selectedTenant.estado || '') !== (estado || '')) changedFields.push('localização');
+        if (Number(selectedTenant.valorLocacao || 0) !== (parseFloat(valorLocacao) || 0)) changedFields.push('valor de locação');
+        if ((selectedTenant.dataVencimento || '') !== (dataVencimento || '')) changedFields.push('data de vencimento');
+        if ((selectedTenant.statusInquilino || 'Ativo') !== statusInquilino) changedFields.push(`status para ${statusInquilino}`);
+        if (Boolean(selectedTenant.bloqueado) !== Boolean(bloqueio)) changedFields.push(bloqueio ? 'acesso bloqueado' : 'acesso liberado');
+        if ((selectedTenant.senhaProvisoria || selectedTenant.senha || '') !== (senhaProvisoria || '')) changedFields.push('senha provisória');
+        if ((selectedTenant.splashVideoUrl || '') !== (splashVideoUrl || '')) changedFields.push('vídeo de abertura');
+        if ((selectedTenant.enableSplashVideo !== false) !== Boolean(enableSplashVideo)) changedFields.push('exibição da splash em vídeo');
+
+        const storeLabel = nomeFantasia || razaoSocial || selectedTenant.nomeFantasia || 'Supermercado';
+        const detailsText = changedFields.length > 0
+          ? `Campos alterados: ${changedFields.join(', ')}.`
+          : 'Dados contratuais/cadastrais salvos novamente.';
+
+        await notifyAllSupermarkets(
+          'Alteração realizada pelo Admin Geral',
+          `O Administrador Geral atualizou "${storeLabel}". ${detailsText}`,
+          'tenant_updated'
+        );
+
+        setContractMsg({ type: 'success', text: 'Informações atualizadas e notificação enviada a todos os supermercados!' });
         setSelectedTenant(prev => prev ? {
           ...prev,
           ...payload,
@@ -376,9 +477,15 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
         console.warn('Aviso ao excluir no Firestore:', fErr);
       }
 
+      await notifyAllSupermarkets(
+        'Supermercado removido do sistema',
+        `O Administrador Geral removeu o inquilino "${tenantName || 'Empresa'}" da plataforma PromoMarket.`,
+        'tenant_deleted'
+      );
+
       setSelectedTenant(null);
       setShowDeleteModal(false);
-      setContractMsg({ type: 'success', text: `Inquilino "${tenantName || 'Empresa'}" excluído com sucesso!` });
+      setContractMsg({ type: 'success', text: `Inquilino "${tenantName || 'Empresa'}" excluído e aviso enviado a todos os supermercados!` });
 
       // 5. Recarrega a lista do servidor
       await fetchTenants();
@@ -427,7 +534,13 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
       }
       await setAdminPasswordInFirestore(newPassword);
 
-      setPasswordMsg({ type: 'success', text: 'Senha alterada com sucesso!' });
+      await notifyAllSupermarkets(
+        'Atualização de segurança do sistema',
+        'O Administrador Geral alterou as credenciais administrativas de acesso do PromoMarket.',
+        'security_password'
+      );
+
+      setPasswordMsg({ type: 'success', text: 'Senha alterada e aviso de segurança enviado aos supermercados!' });
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
@@ -496,10 +609,16 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
         console.warn('Restauração client-side aviso:', clientErr);
       }
 
+      await notifyAllSupermarkets(
+        'Banco de dados sincronizado',
+        'O Administrador Geral executou a sincronização dos dados do banco antigo (supermercados, promoções e encartes atualizados).',
+        'data_migrated'
+      );
+
       await fetchTenants();
       setRestoreMsg({
         type: 'success',
-        text: 'Dados do banco antigo sincronizados com sucesso! (Supermercados, Promoções e Encartes importados).'
+        text: 'Dados sincronizados e todos os supermercados foram notificados!'
       });
     } catch (err: any) {
       console.error('Erro ao restaurar dados:', err);
@@ -632,10 +751,16 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
         console.warn('Restauração client-side aviso:', fErr);
       }
 
+      await notifyAllSupermarkets(
+        'Backup restaurado no sistema',
+        `O Administrador Geral restaurou o arquivo de backup "${file.name}". Confira os dados e o catálogo da sua loja.`,
+        'backup_restored'
+      );
+
       await fetchTenants();
       setRestoreMsg({
         type: 'success',
-        text: `Backup "${file.name}" restaurado com sucesso no sistema!`
+        text: `Backup "${file.name}" restaurado e aviso enviado a todos os supermercados!`
       });
     } catch (err: any) {
       console.error('Erro ao processar arquivo de backup:', err);
@@ -1435,6 +1560,97 @@ export const AdminGeneralDashboard: React.FC<AdminGeneralDashboardProps> = ({ on
             </button>
           </div>
         </details>
+
+        {/* Central de Comunicados e Histórico de Notificações para Supermercados */}
+        <div className="mt-6 bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xl space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+            <div className="flex items-center space-x-2.5">
+              <div className="p-2 bg-amber-500/15 border border-amber-500/30 rounded-xl text-amber-400">
+                <Bell className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-white">
+                  Comunicados Automáticos aos Supermercados
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  Qualquer alteração feita pelo Admin Geral envia automaticamente um aviso em tempo real para todos os {tenants.length} supermercados cadastrados.
+                </p>
+              </div>
+            </div>
+            <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 self-start sm:self-auto">
+              Broadcast Ativo ({broadcastHistory.length})
+            </span>
+          </div>
+
+          <form onSubmit={handleSendManualBroadcast} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                value={manualTitle}
+                onChange={(e) => setManualTitle(e.target.value)}
+                maxLength={140}
+                placeholder="Título do aviso (opcional)"
+                className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              />
+              <input
+                type="text"
+                value={manualMessage}
+                onChange={(e) => setManualMessage(e.target.value)}
+                maxLength={1000}
+                placeholder="Escreva uma mensagem manual para enviar a todos os supermercados..."
+                className="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {broadcastStatus ? (
+                <span className={`text-xs font-semibold ${broadcastStatus.type === 'success' ? 'text-emerald-300' : 'text-rose-300'}`}>
+                  {broadcastStatus.text}
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-500">
+                  Alterações de empresas, status, bloqueios, senhas e backups também são enviadas automaticamente.
+                </span>
+              )}
+              <button
+                type="submit"
+                disabled={sendingBroadcast}
+                className="inline-flex items-center space-x-2 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black transition-all shadow-md cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingBroadcast ? 'Enviando...' : 'Enviar Aviso para Todos'}</span>
+              </button>
+            </div>
+          </form>
+
+          {broadcastHistory.length > 0 && (
+            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+              {broadcastHistory.slice(0, 10).map((msg) => {
+                const targetCount = msg.targetStoreIds && msg.targetStoreIds.length > 0 ? msg.targetStoreIds.length : tenants.length;
+                const readCount = msg.readByStoreIds ? msg.readByStoreIds.length : 0;
+                return (
+                  <div
+                    key={msg.id}
+                    className="p-3 rounded-xl bg-slate-950/80 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold text-white">{msg.title}</span>
+                        <span className="text-[10px] text-slate-500">
+                          {new Date(msg.createdAt).toLocaleString('pt-BR')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-300 mt-0.5 break-words">{msg.message}</p>
+                    </div>
+                    <span className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700 shrink-0 self-start sm:self-center">
+                      {readCount}/{targetCount} lida(s)
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Custom Delete Confirmation Modal (Iframe Safe - No window.confirm) */}
