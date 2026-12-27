@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { CartItem, Order } from '../types';
 import { extractDirectImageUrl, getCategoryFallbackImage } from '../utils/image';
+import { getPromotionPricing, formatBRL } from '../utils/price';
 import { saveOrderToFirestore } from '../lib/firebase';
 
 interface CartDrawerProps {
@@ -47,8 +48,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [orderSuccess, setOrderSuccess] = useState<Order | null>(null);
 
   const getEffectivePrice = (it: typeof cartItems[number]['item']) =>
-    Number(it.promoPrice) > 0 ? Number(it.promoPrice) : Number(it.originalPrice || 0);
-  const subtotal = cartItems.reduce((acc, item) => acc + Number(item.item.originalPrice || 0) * item.quantity, 0);
+    getPromotionPricing(it as any).effectivePrice;
+  const subtotal = cartItems.reduce((acc, item) => acc + getPromotionPricing(item.item as any).originalPrice * item.quantity, 0);
   const totalAmount = cartItems.reduce((acc, item) => acc + getEffectivePrice(item.item) * item.quantity, 0);
   const totalSavings = Math.max(0, subtotal - totalAmount);
 
@@ -240,14 +241,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         <div className="flex-1 min-w-0">
                           <h5 className="font-bold text-xs text-white truncate">{item.title}</h5>
                           <div className="flex items-baseline space-x-2 mt-0.5">
-                            <span className="text-emerald-400 font-extrabold text-xs">
-                              R$ {getEffectivePrice(item).toFixed(2)}
-                            </span>
-                            {Number(item.promoPrice) > 0 && Number(item.originalPrice) > Number(item.promoPrice) && (
-                              <span className="text-[10px] text-slate-500 line-through">
-                                R$ {Number(item.originalPrice).toFixed(2)}
-                              </span>
-                            )}
+                            {(() => {
+                              const pricing = getPromotionPricing(item as any);
+                              return (
+                                <>
+                                  <span className="text-emerald-400 font-extrabold text-xs">
+                                    {formatBRL(pricing.effectivePrice)}
+                                  </span>
+                                  {pricing.hasDiscount && (
+                                    <span className="text-[10px] text-slate-500 line-through">
+                                      {formatBRL(pricing.originalPrice)}
+                                    </span>
+                                  )}
+                                </>
+                              );
+                            })()}
                           </div>
                         </div>
 

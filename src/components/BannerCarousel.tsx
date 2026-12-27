@@ -19,6 +19,7 @@ import {
 import { PromotionItem, SupermarketDetails } from '../types';
 import { extractDirectImageUrl, getCategoryFallbackImage } from '../utils/image';
 import { findSupermarketMatch } from '../utils/supermarket';
+import { getPromotionPricing, formatBRL } from '../utils/price';
 
 interface BannerCarouselProps {
   banners: PromotionItem[];
@@ -218,14 +219,13 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({
   }
 
   const currentItem = activeBanners[currentIndex % activeBanners.length];
-  const hasPromoPrice = Boolean(currentItem && Number(currentItem.promoPrice) > 0);
-  const effectivePrice = hasPromoPrice
-    ? Number(currentItem.promoPrice)
-    : Number(currentItem?.originalPrice || 0);
-  const discountPercent =
-    hasPromoPrice && Number(currentItem.originalPrice) > Number(currentItem.promoPrice)
-      ? Math.round(((Number(currentItem.originalPrice) - Number(currentItem.promoPrice)) / Number(currentItem.originalPrice)) * 100)
-      : 0;
+  const {
+    originalPrice: itemOriginalPrice,
+    effectivePrice,
+    hasPromoPrice,
+    hasDiscount,
+    discountPercent
+  } = getPromotionPricing(currentItem as any);
 
   return (
     <div className="relative rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl my-6 overflow-hidden">
@@ -361,17 +361,29 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({
               </div>
 
               {/* Price Row */}
-              <div className="flex items-baseline space-x-3 pt-2">
-                <span className="text-3xl sm:text-5xl font-black text-emerald-400 tracking-tight">
-                  R$ {effectivePrice.toFixed(2)}
-                </span>
-                <span className="text-xs sm:text-sm text-slate-400 font-semibold uppercase">
-                  / {currentItem.unit}
-                </span>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 pt-2">
+                {effectivePrice > 0 ? (
+                  <>
+                    <span className="text-3xl sm:text-5xl font-black text-emerald-400 tracking-tight">
+                      {formatBRL(effectivePrice)}
+                    </span>
+                    <span className="text-xs sm:text-sm text-slate-400 font-semibold uppercase">
+                      / {currentItem.unit || 'un'}
+                    </span>
 
-                {hasPromoPrice && Number(currentItem.originalPrice) > Number(currentItem.promoPrice) && (
-                  <span className="text-base sm:text-lg text-slate-500 line-through font-medium ml-2">
-                    R$ {Number(currentItem.originalPrice).toFixed(2)}
+                    {hasDiscount ? (
+                      <span className="text-base sm:text-lg text-slate-500 line-through font-medium ml-1">
+                        {formatBRL(itemOriginalPrice)}
+                      </span>
+                    ) : !hasPromoPrice ? (
+                      <span className="text-[11px] font-bold text-slate-400 bg-slate-800/80 border border-slate-700 px-2 py-0.5 rounded-full">
+                        Preço Normal
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="text-lg sm:text-2xl font-bold text-slate-300">
+                    Consulte o preço
                   </span>
                 )}
               </div>

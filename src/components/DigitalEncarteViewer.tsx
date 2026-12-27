@@ -31,6 +31,7 @@ import { PromotionItem, Category, Encarte, SupermarketDetails } from '../types';
 import { extractDirectImageUrl, getCategoryFallbackImage } from '../utils/image';
 import { QRCodeModal } from './QRCodeModal';
 import { getStoreOperatingStatus } from '../utils/storeHours';
+import { getPromotionPricing, formatBRL } from '../utils/price';
 
 interface DigitalEncarteViewerProps {
   promotions: PromotionItem[];
@@ -121,20 +122,16 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
         (promo.description || '').toLowerCase().includes((searchQuery || '').toLowerCase());
       return matchesSupermarket && matchesCategory && matchesSearch;
     }).sort((a, b) => {
-      const origA = Number(a.originalPrice || 0);
-      const hasPromoA = Number(a.promoPrice || 0) > 0;
-      const promA = hasPromoA ? Number(a.promoPrice) : origA;
-      const origB = Number(b.originalPrice || 0);
-      const hasPromoB = Number(b.promoPrice || 0) > 0;
-      const promB = hasPromoB ? Number(b.promoPrice) : origB;
+      const pA = getPromotionPricing(a as any);
+      const pB = getPromotionPricing(b as any);
 
       if (sortBy === 'discount') {
-        const discountA = hasPromoA && origA > promA ? (origA - promA) / origA : 0;
-        const discountB = hasPromoB && origB > promB ? (origB - promB) / origB : 0;
+        const discountA = pA.hasDiscount ? (pA.originalPrice - pA.promoPrice) / pA.originalPrice : 0;
+        const discountB = pB.hasDiscount ? (pB.originalPrice - pB.promoPrice) / pB.originalPrice : 0;
         return discountB - discountA;
       }
-      if (sortBy === 'price-asc') return promA - promB;
-      if (sortBy === 'price-desc') return promB - promA;
+      if (sortBy === 'price-asc') return pA.effectivePrice - pB.effectivePrice;
+      if (sortBy === 'price-desc') return pB.effectivePrice - pA.effectivePrice;
       return (a.title || '').localeCompare(b.title || '');
     });
   }, [promotions, selectedSupermarketId, selectedSupermarket, selectedCategory, searchQuery, sortBy]);
@@ -560,12 +557,12 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 min-h-[400px]">
             <AnimatePresence mode="wait">
               {currentPageItems.map((promo) => {
-                const origPrice = Number(promo.originalPrice || 0);
-                const hasPromo = Number(promo.promoPrice || 0) > 0;
-                const effectivePrice = hasPromo ? Number(promo.promoPrice) : origPrice;
-                const discountPct = hasPromo && origPrice > effectivePrice && origPrice > 0
-                  ? Math.round(((origPrice - effectivePrice) / origPrice) * 100)
-                  : 0;
+                const {
+                  originalPrice: origPrice,
+                  effectivePrice,
+                  hasPromoPrice: hasPromo,
+                  discountPercent: discountPct
+                } = getPromotionPricing(promo as any);
                 const countInCart = cartQuantities[promo.id] || 0;
 
                 return (
@@ -621,12 +618,14 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
                         <div>
                           {hasPromo && origPrice > effectivePrice && (
                             <span className="text-xs text-slate-400 line-through block">
-                              R$ {origPrice.toFixed(2)}
+                              {formatBRL(origPrice)}
                             </span>
                           )}
                           <span className="text-lg font-black text-emerald-400">
-                            R$ {effectivePrice.toFixed(2)}
-                            <span className="text-[10px] text-slate-400 font-normal">/{promo.unit || 'un'}</span>
+                            {effectivePrice > 0 ? formatBRL(effectivePrice) : 'Consulte'}
+                            {effectivePrice > 0 && (
+                              <span className="text-[10px] text-slate-400 font-normal">/{promo.unit || 'un'}</span>
+                            )}
                           </span>
                         </div>
 
@@ -662,12 +661,12 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
           <AnimatePresence>
             {filteredPromotions.map((promo) => {
-              const origPrice = Number(promo.originalPrice || 0);
-              const hasPromo = Number(promo.promoPrice || 0) > 0;
-              const effectivePrice = hasPromo ? Number(promo.promoPrice) : origPrice;
-              const discountPct = hasPromo && origPrice > effectivePrice && origPrice > 0
-                ? Math.round(((origPrice - effectivePrice) / origPrice) * 100)
-                : 0;
+              const {
+                originalPrice: origPrice,
+                effectivePrice,
+                hasPromoPrice: hasPromo,
+                discountPercent: discountPct
+              } = getPromotionPricing(promo as any);
               const countInCart = cartQuantities[promo.id] || 0;
 
               return (
@@ -734,14 +733,16 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
                       <div>
                         {hasPromo && origPrice > effectivePrice && (
                           <span className="text-[11px] sm:text-xs text-slate-400 line-through block">
-                            R$ {origPrice.toFixed(2)}
+                            {formatBRL(origPrice)}
                           </span>
                         )}
                         <div className="flex items-baseline space-x-0.5 sm:space-x-1">
                           <span className="text-base sm:text-xl font-black text-emerald-400">
-                            R$ {effectivePrice.toFixed(2)}
+                            {effectivePrice > 0 ? formatBRL(effectivePrice) : 'Consulte'}
                           </span>
-                          <span className="text-[10px] sm:text-xs text-slate-400">/{promo.unit}</span>
+                          {effectivePrice > 0 && (
+                            <span className="text-[10px] sm:text-xs text-slate-400">/{promo.unit}</span>
+                          )}
                         </div>
                       </div>
 

@@ -24,6 +24,7 @@ import {
   getRememberedStoreDetails,
   clearRememberedStore
 } from './utils/supermarket';
+import { getPromotionPricing } from './utils/price';
 import { PromotionItem, Encarte, Order, CartItem, RealtimeEvent, OrderStatus, UserProfile, SupermarketDetails } from './types';
 import { 
   subscribeToPromotions, 
@@ -577,8 +578,7 @@ export default function App() {
 
   const cartCount = cartItems.reduce((acc, ci) => acc + ci.quantity, 0);
   const cartTotal = cartItems.reduce((acc, ci) => {
-    const effective = Number(ci.item.promoPrice) > 0 ? Number(ci.item.promoPrice) : Number(ci.item.originalPrice || 0);
-    return acc + effective * ci.quantity;
+    return acc + getPromotionPricing(ci.item as any).effectivePrice * ci.quantity;
   }, 0);
   const cartQuantitiesMap = cartItems.reduce<Record<string, number>>((map, ci) => {
     map[ci.item.id] = ci.quantity;

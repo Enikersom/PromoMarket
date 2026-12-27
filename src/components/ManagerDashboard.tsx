@@ -48,6 +48,7 @@ import { PromotionItem, Category, Order, OrderStatus, Encarte, UserProfile, Supe
 import { extractDirectImageUrl, getCategoryFallbackImage } from '../utils/image';
 import { getStoreOperatingStatus } from '../utils/storeHours';
 import { playNotificationSound } from '../utils/sound';
+import { parsePrice, getPromotionPricing, formatBRL } from '../utils/price';
 import { QRCodeModal } from './QRCodeModal';
 import {
   updateTenantInFirestore,
@@ -186,8 +187,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<Category>('acougue');
   const [description, setDescription] = useState('');
-  const [originalPrice, setOriginalPrice] = useState<number | ''>('');
-  const [promoPrice, setPromoPrice] = useState<number | ''>('');
+  const [originalPrice, setOriginalPrice] = useState<string>('');
+  const [promoPrice, setPromoPrice] = useState<string>('');
   const [unit, setUnit] = useState('un');
   const [imageUrl, setImageUrl] = useState('');
   const [isBanner, setIsBanner] = useState(false);
@@ -874,8 +875,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       const payload = JSON.stringify({
         title,
         category,
-        originalPrice,
-        promoPrice,
+        originalPrice: parsePrice(originalPrice),
+        promoPrice: parsePrice(promoPrice),
         unit
       });
 
@@ -961,8 +962,9 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     setTitle(promo.title || '');
     setCategory(promo.category || 'acougue');
     setDescription(promo.description || '');
-    setOriginalPrice(Number(promo.originalPrice) > 0 ? Number(promo.originalPrice) : '');
-    setPromoPrice(Number(promo.promoPrice) > 0 ? Number(promo.promoPrice) : '');
+    const pricing = getPromotionPricing(promo as any);
+    setOriginalPrice(pricing.originalPrice > 0 ? pricing.originalPrice.toFixed(2).replace('.', ',') : '');
+    setPromoPrice(pricing.promoPrice > 0 ? pricing.promoPrice.toFixed(2).replace('.', ',') : '');
     setUnit(promo.unit || 'un');
     setImageUrl(promo.imageUrl || '');
     setIsBanner(Boolean(promo.isBanner));
@@ -984,8 +986,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
 
     try {
       const cleanImageUrl = extractDirectImageUrl(imageUrl) || getCategoryFallbackImage(category);
-      const parsedOriginalPrice = Number(originalPrice) || 0;
-      const parsedPromoPrice = promoPrice !== '' && Number(promoPrice) > 0 ? Number(promoPrice) : 0;
+      const parsedOriginalPrice = parsePrice(originalPrice);
+      const parsedPromoPrice = parsePrice(promoPrice);
 
       const payload: Partial<PromotionItem> = {
         title,
@@ -1817,13 +1819,13 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                   Preço Normal (De) R$ *
                 </label>
                 <input
-                  type="number"
-                  step="0.01"
+                  type="text"
+                  inputMode="decimal"
                   required
-                  placeholder="0.00"
+                  placeholder="Ex: 19,90"
                   value={originalPrice}
-                  onChange={(e) => setOriginalPrice(e.target.value === '' ? '' : parseFloat(e.target.value))}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-sky-500"
+                  onChange={(e) => setOriginalPrice(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
                 />
               </div>
 
@@ -1833,12 +1835,11 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                   Preço Promocional (Por) R$ <span className="text-slate-500 font-medium">(Opcional)</span>
                 </label>
                 <input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                  type="text"
+                  inputMode="decimal"
                   placeholder="Deixe vazio se não houver promoção"
                   value={promoPrice}
-                  onChange={(e) => setPromoPrice(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                  onChange={(e) => setPromoPrice(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
                 />
               </div>
@@ -2128,8 +2129,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {uniquePromotions.map((promo) => {
-                const hasPromo = Number(promo.promoPrice) > 0;
-                const effectivePrice = hasPromo ? Number(promo.promoPrice) : Number(promo.originalPrice || 0);
+                const { originalPrice: origVal, effectivePrice, hasDiscount } = getPromotionPricing(promo as any);
                 return (
                 <div
                   key={promo.id}
@@ -2151,11 +2151,11 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                       <h4 className="font-bold text-xs text-white truncate">{promo.title}</h4>
                       <div className="flex items-baseline gap-1.5 flex-wrap">
                         <span className="text-emerald-400 font-extrabold text-xs">
-                          R$ {effectivePrice.toFixed(2)}
+                          {effectivePrice > 0 ? formatBRL(effectivePrice) : 'Sem preço'}
                         </span>
-                        {hasPromo && Number(promo.originalPrice) > Number(promo.promoPrice) && (
+                        {hasDiscount && (
                           <span className="text-[10px] text-slate-500 line-through">
-                            R$ {Number(promo.originalPrice).toFixed(2)}
+                            {formatBRL(origVal)}
                           </span>
                         )}
                       </div>
@@ -2242,16 +2242,19 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                     </td>
                     <td className="p-3 font-semibold uppercase text-sky-400">{p.category}</td>
                     <td className="p-3">
-                      {Number(p.promoPrice) > 0 ? (
-                        <>
-                          {Number(p.originalPrice) > Number(p.promoPrice) && (
-                            <span className="line-through text-slate-500 block">R$ {Number(p.originalPrice).toFixed(2)}</span>
-                          )}
-                          <span className="text-emerald-400 font-bold">R$ {Number(p.promoPrice).toFixed(2)}</span>
-                        </>
-                      ) : (
-                        <span className="text-emerald-400 font-bold">R$ {Number(p.originalPrice || 0).toFixed(2)}</span>
-                      )}
+                      {(() => {
+                        const pricing = getPromotionPricing(p as any);
+                        return (
+                          <>
+                            {pricing.hasDiscount && (
+                              <span className="line-through text-slate-500 block">{formatBRL(pricing.originalPrice)}</span>
+                            )}
+                            <span className="text-emerald-400 font-bold">
+                              {pricing.effectivePrice > 0 ? formatBRL(pricing.effectivePrice) : 'Sem preço'}
+                            </span>
+                          </>
+                        );
+                      })()}
                     </td>
                     <td className="p-3">
                       {p.isBanner ? (
