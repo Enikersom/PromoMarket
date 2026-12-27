@@ -722,10 +722,9 @@ export default function App() {
         ? (currentUser as any)
         : supermarkets.find(s => s.uid === selectedSupermarketId || s.supermercadoId === selectedSupermarketId));
 
-  if (showSplash && (!splashTargetStore || splashTargetStore.enableSplashVideo !== false)) {
+  if (showSplash) {
     return (
       <VideoSplashScreen
-        videoUrl={splashTargetStore?.splashVideoUrl}
         storeName={splashTargetStore?.nomeFantasia || 'PromoMarket'}
         storeLogoUrl={splashTargetStore?.logoUrl}
         durationSeconds={5}
