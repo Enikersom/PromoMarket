@@ -259,10 +259,39 @@ function broadcastEvent(type: RealtimeEvent['type'], data: any, message?: string
 // Lazy Gemini AI Client Setup
 let aiClient: GoogleGenAI | null = null;
 function getAIClient() {
-  if (!aiClient && process.env.GEMINI_API_KEY) {
-    aiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  if (!aiClient && process.env.GEMINI_API_KEY?.trim()) {
+    aiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY.trim(),
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
   }
   return aiClient;
+}
+
+function getFriendlyGeminiError(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/API_KEY_INVALID|PERMISSION_DENIED|403|401/i.test(raw)) {
+    return {
+      status: 403,
+      message: "Chave GEMINI_API_KEY inválida ou sem permissão.",
+    };
+  }
+  if (/RESOURCE_EXHAUSTED|429|quota/i.test(raw)) {
+    return {
+      status: 429,
+      message: "Limite de uso da API Gemini atingido no momento. Aguarde alguns instantes.",
+    };
+  }
+  if (/NOT_FOUND|404/i.test(raw)) {
+    return {
+      status: 404,
+      message: "Modelo Gemini não encontrado.",
+    };
+  }
+  return {
+    status: 500,
+    message: "Não foi possível gerar conteúdo com IA agora. Tente novamente.",
+  };
 }
 
 // ------------------- API ROUTES ------------------- //
@@ -1761,17 +1790,21 @@ app.post("/api/auth/register", async (req: Request, res: Response) => {
 // AI Copy Generator for Supermarket Offers
 app.post("/api/ai/generate-copy", async (req: Request, res: Response) => {
   try {
-    const { title, category, originalPrice, promoPrice, unit } = req.body;
-    const ai = getAIClient();
+    const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+    const category = typeof req.body?.category === "string" ? req.body.category.trim() : "Geral";
+    const unit = typeof req.body?.unit === "string" && req.body.unit.trim() ? req.body.unit.trim() : "un";
+    const originalPrice = Number(req.body?.originalPrice);
+    const promoPrice = Number(req.body?.promoPrice);
 
+    if (!title) {
+      res.status(400).json({ error: "Informe o nome do produto antes de gerar o texto com IA." });
+      return;
+    }
+
+    const ai = getAIClient();
     if (!ai) {
-      // Fallback copy generator if API key is not present
-      const discountPct = Math.round(((originalPrice - promoPrice) / originalPrice) * 100);
-      res.json({
-        headline: `🔥 OFERTA IMPERDÍVEL: ${title.toUpperCase()}!`,
-        description: `Só hoje no PromoMarket! Leve ${title} por apenas R$ ${promoPrice.toFixed(2)} por ${unit}. Economize ${discountPct}%! Estoque limitado.`,
-        callToAction: "Garanta já no seu carrinho antes que acabe!",
-        suggestedBadge: `${discountPct}% OFF - SÓ HOJE`
+      res.status(503).json({
+        error: "A chave GEMINI_API_KEY não está configurada no servidor.",
       });
       return;
     }
@@ -1780,92 +1813,148 @@ app.post("/api/ai/generate-copy", async (req: Request, res: Response) => {
 Crie um texto chamativo para a oferta do produto:
 - Produto: ${title}
 - Categoria: ${category}
-- Preço Original: R$ ${originalPrice}
-- Preço Promocional: R$ ${promoPrice} por ${unit}
+- Preço Original: R$ ${Number.isFinite(originalPrice) && originalPrice > 0 ? originalPrice.toFixed(2) : "não informado"}
+- Preço Promocional: R$ ${Number.isFinite(promoPrice) && promoPrice > 0 ? promoPrice.toFixed(2) : "não informado"} por ${unit}`;
 
-Retorne ESTRITAMENTE um JSON com as chaves:
-{
-  "headline": "Título chamativo curto com emojis de supermercado",
-  "description": "Descrição persuasiva de 2 frases sobre qualidade, economia e urgência",
-  "callToAction": "Chamada para ação curta (ex: Adicione ao carrinho agora!)",
-  "suggestedBadge": "Badge curto (ex: 35% OFF SÓ HOJE)"
-}`;
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json'
-      }
+    const interaction = await ai.interactions.create({
+      model: "gemini-helium",
+      input: prompt,
+      system_instruction:
+        "Responda sempre em português do Brasil com textos curtos, diretos e persuasivos para ofertas de supermercado.",
+      store: false,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
+          properties: {
+            headline: {
+              type: "string",
+              description: "Título chamativo curto com emojis de supermercado",
+            },
+            description: {
+              type: "string",
+              description: "Descrição persuasiva de 2 frases sobre qualidade, economia e urgência",
+            },
+            callToAction: {
+              type: "string",
+              description: "Chamada para ação curta (ex: Adicione ao carrinho agora!)",
+            },
+            suggestedBadge: {
+              type: "string",
+              description: "Badge curto (ex: 35% OFF SÓ HOJE)",
+            },
+          },
+          required: ["headline", "description", "callToAction", "suggestedBadge"],
+        },
+      },
     });
 
-    const responseText = response.text || '';
+    const responseText = interaction.output_text?.trim() || "";
+    if (!responseText) {
+      res.status(502).json({ error: "A IA retornou uma resposta vazia. Tente novamente." });
+      return;
+    }
+
     const parsed = JSON.parse(responseText);
     res.json(parsed);
   } catch (error) {
     console.error("AI Copy Generation error:", error);
-    res.status(500).json({ error: "Failed to generate AI copy" });
+    const { status, message } = getFriendlyGeminiError(error);
+    res.status(status).json({ error: message });
   }
 });
 
 // AI Recipe Suggester using Active Offers
 app.post("/api/ai/suggest-recipes", async (req: Request, res: Response) => {
   try {
-    const { cartItems } = req.body;
     const ai = getAIClient();
-
-    const activePromosSummary = promotionsStore
-      .slice(0, 6)
-      .map(p => `${p.title} (R$ ${p.promoPrice.toFixed(2)}/${p.unit})`)
-      .join(", ");
-
     if (!ai) {
-      res.json({
-        title: "Churrasco com Salada de Morango & Molho Especial",
-        prepTime: "35 minutos",
-        servings: "4 pessoas",
-        description: "Uma refeição deliciosa aproveitando nossas principais ofertas de carne maturada e morangos frescos da feira!",
-        discountedIngredientsUsed: ["Picanha Bovina", "Morango Doce Selecionado", "Azeite de Oliva"],
-        additionalIngredientsNeeded: ["Sal grosso", "Alho", "Vinagre balsâmico", "Mix de folhas verdes"],
-        instructions: [
-          "Tempere a picanha apenas com sal grosso e leve à grelha bem quente por 15 a 20 minutos.",
-          "Prepare a salada lavando os morangos em fatias com as folhas verdes.",
-          "Faça o vinagrete emulsionando o azeite de oliva promocional com sal e pimenta.",
-          "Sirva a carne suculenta acompanhada do vinagrete e da salada agridoce."
-        ],
-        estimatedCost: 68.50
+      res.status(503).json({
+        error: "A chave GEMINI_API_KEY não está configurada no servidor.",
       });
       return;
     }
 
-    const prompt = `Você é um Chef de Cozinha especialista em receitas econômicas usando produtos de supermercado.
-Com base nestas ofertas atuais de supermercado: ${activePromosSummary}, monte 1 receita especial e super saborosa aproveitando o maior número possível desses ingredientes promocionais.
+    const requestPromos = Array.isArray(req.body?.promotions) ? req.body.promotions : [];
+    const sourcePromos = requestPromos.length > 0 ? requestPromos : promotionsStore;
+    const activePromosSummary = sourcePromos
+      .slice(0, 8)
+      .filter((p: any) => p && typeof p.title === "string" && p.title.trim())
+      .map((p: any) => {
+        const price = Number(p.promoPrice);
+        return Number.isFinite(price)
+          ? `${p.title} (R$ ${price.toFixed(2)}/${p.unit || "un"})`
+          : p.title;
+      })
+      .join(", ");
 
-Retorne ESTRITAMENTE um JSON no seguinte formato:
-{
-  "title": "Nome da receita apetitosa",
-  "prepTime": "Ex: 25 min",
-  "servings": "Ex: 4 porções",
-  "description": "Breve descrição convidativa",
-  "discountedIngredientsUsed": ["Item 1 em oferta", "Item 2 em oferta"],
-  "additionalIngredientsNeeded": ["Item básico 1", "Item básico 2"],
-  "instructions": ["Passo 1...", "Passo 2...", "Passo 3..."],
-  "estimatedCost": 45.90
-}`;
+    const prompt = activePromosSummary
+      ? `Você é um Chef de Cozinha especialista em receitas econômicas usando produtos de supermercado. Com base nestas ofertas atuais: ${activePromosSummary}, monte 1 receita especial e super saborosa aproveitando o maior número possível desses ingredientes promocionais.`
+      : "Você é um Chef de Cozinha especialista em receitas econômicas de supermercado no Brasil. Monte 1 receita prática, saborosa e acessível para o dia a dia.";
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json'
-      }
+    const interaction = await ai.interactions.create({
+      model: "gemini-helium",
+      input: prompt,
+      system_instruction:
+        "Responda sempre em português do Brasil com instruções práticas, claras e apetitosas.",
+      store: false,
+      response_format: {
+        type: "text",
+        mime_type: "application/json",
+        schema: {
+          type: "object",
+          properties: {
+            title: { type: "string", description: "Nome da receita apetitosa" },
+            prepTime: { type: "string", description: "Ex: 25 min" },
+            servings: { type: "string", description: "Ex: 4 porções" },
+            description: { type: "string", description: "Breve descrição convidativa" },
+            discountedIngredientsUsed: {
+              type: "array",
+              items: { type: "string" },
+              description: "Ingredientes em oferta utilizados",
+            },
+            additionalIngredientsNeeded: {
+              type: "array",
+              items: { type: "string" },
+              description: "Ingredientes básicos adicionais",
+            },
+            instructions: {
+              type: "array",
+              items: { type: "string" },
+              description: "Passo a passo do modo de preparo",
+            },
+            estimatedCost: {
+              type: "number",
+              description: "Custo estimado total em reais",
+            },
+          },
+          required: [
+            "title",
+            "prepTime",
+            "servings",
+            "description",
+            "discountedIngredientsUsed",
+            "additionalIngredientsNeeded",
+            "instructions",
+            "estimatedCost",
+          ],
+        },
+      },
     });
 
-    const parsed = JSON.parse(response.text || '');
+    const responseText = interaction.output_text?.trim() || "";
+    if (!responseText) {
+      res.status(502).json({ error: "A IA retornou uma resposta vazia. Tente novamente." });
+      return;
+    }
+
+    const parsed = JSON.parse(responseText);
     res.json(parsed);
   } catch (error) {
     console.error("AI Recipe error:", error);
-    res.status(500).json({ error: "Failed to suggest recipe" });
+    const { status, message } = getFriendlyGeminiError(error);
+    res.status(status).json({ error: message });
   }
 });
 

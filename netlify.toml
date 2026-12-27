@@ -2,6 +2,22 @@
   publish = "dist"
   command = "npm run build"
 
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/api/ai/generate-copy"
+  to = "/.netlify/functions/generate-copy"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/suggest-recipes"
+  to = "/.netlify/functions/suggest-recipes"
+  status = 200
+  force = true
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

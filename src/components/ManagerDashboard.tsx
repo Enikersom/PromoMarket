@@ -193,6 +193,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const [badgeText, setBadgeText] = useState('');
 
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
+  const [aiCopyFeedback, setAiCopyFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [isGoogleLinkExtracted, setIsGoogleLinkExtracted] = useState(false);
@@ -855,12 +856,16 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   };
 
   const handleGenerateAICopy = async () => {
-    if (!title) {
-      alert('Digite primeiro o nome do produto para gerar a chamada publicitária com IA.');
+    if (!title.trim()) {
+      setAiCopyFeedback({
+        type: 'error',
+        text: 'Digite primeiro o nome do produto para gerar a chamada publicitária com IA.'
+      });
       return;
     }
 
     setIsGeneratingAI(true);
+    setAiCopyFeedback(null);
     try {
       const res = await fetch('/api/ai/generate-copy', {
         method: 'POST',
@@ -874,15 +879,41 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
         })
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        setDescription(`${data.headline} ${data.description}`);
-        if (data.suggestedBadge) {
-          setBadgeText(data.suggestedBadge);
-        }
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setAiCopyFeedback({
+          type: 'error',
+          text: 'O serviço de IA não respondeu em JSON. Verifique se o deploy do Netlify incluiu as Functions e a variável GEMINI_API_KEY.'
+        });
+        return;
       }
+
+      const data = await res.json();
+      if (!res.ok) {
+        setAiCopyFeedback({
+          type: 'error',
+          text: data?.error || 'Não foi possível gerar o texto com IA agora.'
+        });
+        return;
+      }
+
+      const combined = [data.headline, data.description].filter(Boolean).join(' ').trim();
+      if (combined) {
+        setDescription(combined);
+      }
+      if (data.suggestedBadge) {
+        setBadgeText(data.suggestedBadge);
+      }
+      setAiCopyFeedback({
+        type: 'success',
+        text: 'Texto promocional gerado com sucesso!'
+      });
     } catch (err) {
       console.error('Error generating AI copy:', err);
+      setAiCopyFeedback({
+        type: 'error',
+        text: 'Falha de conexão ao chamar o gerador de texto com IA.'
+      });
     } finally {
       setIsGeneratingAI(false);
     }
@@ -1905,6 +1936,15 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                   onChange={(e) => setDescription(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-sky-500"
                 />
+                {aiCopyFeedback && (
+                  <p
+                    className={`mt-1.5 text-[11px] font-semibold ${
+                      aiCopyFeedback.type === 'error' ? 'text-rose-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {aiCopyFeedback.text}
+                  </p>
+                )}
               </div>
 
               {/* Badge Text */}

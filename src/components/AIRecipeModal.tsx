@@ -18,21 +18,31 @@ export const AIRecipeModal: React.FC<AIRecipeModalProps> = ({
 }) => {
   const [recipe, setRecipe] = useState<AIRecipe | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const fetchRecipe = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch('/api/ai/suggest-recipes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ promotions })
       });
-      if (res.ok) {
-        const data = await res.json();
-        setRecipe(data);
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setError('O serviço de IA não respondeu em JSON. Verifique as Functions e a variável GEMINI_API_KEY no Netlify.');
+        return;
       }
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data?.error || 'Não foi possível gerar a receita agora.');
+        return;
+      }
+      setRecipe(data);
     } catch (err) {
       console.error('Error fetching AI recipe:', err);
+      setError('Falha de conexão ao gerar a receita com IA.');
     } finally {
       setLoading(false);
     }
@@ -87,6 +97,17 @@ export const AIRecipeModal: React.FC<AIRecipeModalProps> = ({
               <p className="text-xs text-slate-400">
                 Analisando preços promocionais de hortifruti, carnes e laticínios no PromoMarket
               </p>
+            </div>
+          ) : error ? (
+            <div className="text-center py-10 space-y-4">
+              <p className="text-sm font-bold text-rose-400">{error}</p>
+              <button
+                type="button"
+                onClick={fetchRecipe}
+                className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition-all cursor-pointer"
+              >
+                Tentar Novamente
+              </button>
             </div>
           ) : recipe ? (
             <div className="space-y-5">

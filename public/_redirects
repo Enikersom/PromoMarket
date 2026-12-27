@@ -1,1 +1,3 @@
-/*    /index.html   200
+/api/ai/generate-copy    /.netlify/functions/generate-copy    200!
+/api/ai/suggest-recipes  /.netlify/functions/suggest-recipes  200!
+/*                       /index.html                          200
