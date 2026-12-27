@@ -46,9 +46,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orderSuccess, setOrderSuccess] = useState<Order | null>(null);
 
-  const subtotal = cartItems.reduce((acc, item) => acc + item.item.originalPrice * item.quantity, 0);
-  const totalAmount = cartItems.reduce((acc, item) => acc + item.item.promoPrice * item.quantity, 0);
-  const totalSavings = subtotal - totalAmount;
+  const getEffectivePrice = (it: typeof cartItems[number]['item']) =>
+    Number(it.promoPrice) > 0 ? Number(it.promoPrice) : Number(it.originalPrice || 0);
+  const subtotal = cartItems.reduce((acc, item) => acc + Number(item.item.originalPrice || 0) * item.quantity, 0);
+  const totalAmount = cartItems.reduce((acc, item) => acc + getEffectivePrice(item.item) * item.quantity, 0);
+  const totalSavings = Math.max(0, subtotal - totalAmount);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,8 +69,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           itemId: ci.item.id,
           title: ci.item.title,
           quantity: ci.quantity,
-          promoPrice: ci.item.promoPrice,
-          originalPrice: ci.item.originalPrice,
+          promoPrice: getEffectivePrice(ci.item),
+          originalPrice: Number(ci.item.originalPrice || 0),
           unit: ci.item.unit,
           imageUrl: ci.item.imageUrl,
           supermarketId: ci.item.supermarketId,
@@ -239,11 +241,13 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           <h5 className="font-bold text-xs text-white truncate">{item.title}</h5>
                           <div className="flex items-baseline space-x-2 mt-0.5">
                             <span className="text-emerald-400 font-extrabold text-xs">
-                              R$ {item.promoPrice.toFixed(2)}
+                              R$ {getEffectivePrice(item).toFixed(2)}
                             </span>
-                            <span className="text-[10px] text-slate-500 line-through">
-                              R$ {item.originalPrice.toFixed(2)}
-                            </span>
+                            {Number(item.promoPrice) > 0 && Number(item.originalPrice) > Number(item.promoPrice) && (
+                              <span className="text-[10px] text-slate-500 line-through">
+                                R$ {Number(item.originalPrice).toFixed(2)}
+                              </span>
+                            )}
                           </div>
                         </div>
 

@@ -14,6 +14,7 @@ interface SplitViewLayoutProps {
   onAddToCart: (item: PromotionItem) => void;
   cartQuantities: Record<string, number>;
   onAddPromotion: (promo: Partial<PromotionItem>) => Promise<void>;
+  onUpdatePromotion?: (id: string, updates: Partial<PromotionItem>) => Promise<void>;
   onToggleBanner: (id: string) => Promise<void>;
   onDeletePromotion: (id: string) => Promise<void>;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
@@ -29,6 +30,7 @@ export const SplitViewLayout: React.FC<SplitViewLayoutProps> = ({
   onAddToCart,
   cartQuantities,
   onAddPromotion,
+  onUpdatePromotion,
   onToggleBanner,
   onDeletePromotion,
   onUpdateOrderStatus,
@@ -79,6 +81,7 @@ export const SplitViewLayout: React.FC<SplitViewLayoutProps> = ({
             encartes={encartes}
             currentUser={currentUser}
             onAddPromotion={onAddPromotion}
+            onUpdatePromotion={onUpdatePromotion}
             onToggleBanner={onToggleBanner}
             onDeletePromotion={onDeletePromotion}
             onUpdateOrderStatus={onUpdateOrderStatus}

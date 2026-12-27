@@ -218,9 +218,14 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({
   }
 
   const currentItem = activeBanners[currentIndex % activeBanners.length];
-  const discountPercent = currentItem?.originalPrice && currentItem?.promoPrice
-    ? Math.round(((currentItem.originalPrice - currentItem.promoPrice) / currentItem.originalPrice) * 100)
-    : 0;
+  const hasPromoPrice = Boolean(currentItem && Number(currentItem.promoPrice) > 0);
+  const effectivePrice = hasPromoPrice
+    ? Number(currentItem.promoPrice)
+    : Number(currentItem?.originalPrice || 0);
+  const discountPercent =
+    hasPromoPrice && Number(currentItem.originalPrice) > Number(currentItem.promoPrice)
+      ? Math.round(((Number(currentItem.originalPrice) - Number(currentItem.promoPrice)) / Number(currentItem.originalPrice)) * 100)
+      : 0;
 
   return (
     <div className="relative rounded-3xl bg-slate-900 border border-slate-800 shadow-2xl my-6 overflow-hidden">
@@ -358,15 +363,15 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({
               {/* Price Row */}
               <div className="flex items-baseline space-x-3 pt-2">
                 <span className="text-3xl sm:text-5xl font-black text-emerald-400 tracking-tight">
-                  R$ {currentItem.promoPrice.toFixed(2)}
+                  R$ {effectivePrice.toFixed(2)}
                 </span>
                 <span className="text-xs sm:text-sm text-slate-400 font-semibold uppercase">
                   / {currentItem.unit}
                 </span>
 
-                {currentItem.originalPrice > currentItem.promoPrice && (
+                {hasPromoPrice && Number(currentItem.originalPrice) > Number(currentItem.promoPrice) && (
                   <span className="text-base sm:text-lg text-slate-500 line-through font-medium ml-2">
-                    R$ {currentItem.originalPrice.toFixed(2)}
+                    R$ {Number(currentItem.originalPrice).toFixed(2)}
                   </span>
                 )}
               </div>

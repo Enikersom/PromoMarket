@@ -576,7 +576,10 @@ export default function App() {
   };
 
   const cartCount = cartItems.reduce((acc, ci) => acc + ci.quantity, 0);
-  const cartTotal = cartItems.reduce((acc, ci) => acc + ci.item.promoPrice * ci.quantity, 0);
+  const cartTotal = cartItems.reduce((acc, ci) => {
+    const effective = Number(ci.item.promoPrice) > 0 ? Number(ci.item.promoPrice) : Number(ci.item.originalPrice || 0);
+    return acc + effective * ci.quantity;
+  }, 0);
   const cartQuantitiesMap = cartItems.reduce<Record<string, number>>((map, ci) => {
     map[ci.item.id] = ci.quantity;
     return map;
@@ -621,6 +624,20 @@ export default function App() {
 
     await updatePromotionInFirestore(id, { isBanner: newIsBanner });
     setPromotions((prev) => prev.map((p) => (p.id === id ? { ...p, isBanner: newIsBanner } : p)));
+  };
+
+  const handleUpdatePromotion = async (id: string, updates: Partial<PromotionItem>) => {
+    setPromotions((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
+
+    try {
+      await fetch(`/api/promotions/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+    } catch (e) {}
+
+    await updatePromotionInFirestore(id, updates);
   };
 
   const handleDeletePromotion = async (id: string) => {
@@ -932,6 +949,7 @@ export default function App() {
             }}
             onLogout={handleLogout}
             onAddPromotion={handleAddPromotion}
+            onUpdatePromotion={handleUpdatePromotion}
             onToggleBanner={handleToggleBanner}
             onDeletePromotion={handleDeletePromotion}
             onUpdateOrderStatus={handleUpdateOrderStatus}
@@ -967,6 +985,7 @@ export default function App() {
             onAddToCart={handleAddToCart}
             cartQuantities={cartQuantitiesMap}
             onAddPromotion={handleAddPromotion}
+            onUpdatePromotion={handleUpdatePromotion}
             onToggleBanner={handleToggleBanner}
             onDeletePromotion={handleDeletePromotion}
             onUpdateOrderStatus={handleUpdateOrderStatus}

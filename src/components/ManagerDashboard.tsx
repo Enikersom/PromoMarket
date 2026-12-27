@@ -68,6 +68,7 @@ interface ManagerDashboardProps {
   onReturnToAdmin?: () => void;
   onLogout?: () => void;
   onAddPromotion: (promo: Partial<PromotionItem>) => Promise<void>;
+  onUpdatePromotion?: (id: string, updates: Partial<PromotionItem>) => Promise<void>;
   onToggleBanner: (id: string) => Promise<void>;
   onDeletePromotion: (id: string) => Promise<void>;
   onUpdateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
@@ -86,6 +87,7 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   onReturnToAdmin,
   onLogout,
   onAddPromotion,
+  onUpdatePromotion,
   onToggleBanner,
   onDeletePromotion,
   onUpdateOrderStatus,
@@ -195,6 +197,8 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const [isGeneratingAI, setIsGeneratingAI] = useState(false);
   const [aiCopyFeedback, setAiCopyFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editingPromoId, setEditingPromoId] = useState<string | null>(null);
+  const [editingReturnTab, setEditingReturnTab] = useState<'banner' | 'inventory'>('inventory');
   const [searchFilter, setSearchFilter] = useState('');
   const [isGoogleLinkExtracted, setIsGoogleLinkExtracted] = useState(false);
   const [imageLoadFailed, setImageLoadFailed] = useState(false);
@@ -936,43 +940,84 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     }
   };
 
+  const resetOfferForm = () => {
+    setTitle('');
+    setCategory('acougue');
+    setDescription('');
+    setOriginalPrice('');
+    setPromoPrice('');
+    setUnit('un');
+    setImageUrl('');
+    setIsBanner(false);
+    setStockQuantity('');
+    setBadgeText('');
+    setAiCopyFeedback(null);
+    setEditingPromoId(null);
+  };
+
+  const handleStartEditOffer = (promo: PromotionItem, returnTab: 'banner' | 'inventory') => {
+    setEditingPromoId(promo.id);
+    setEditingReturnTab(returnTab);
+    setTitle(promo.title || '');
+    setCategory(promo.category || 'acougue');
+    setDescription(promo.description || '');
+    setOriginalPrice(Number(promo.originalPrice) > 0 ? Number(promo.originalPrice) : '');
+    setPromoPrice(Number(promo.promoPrice) > 0 ? Number(promo.promoPrice) : '');
+    setUnit(promo.unit || 'un');
+    setImageUrl(promo.imageUrl || '');
+    setIsBanner(Boolean(promo.isBanner));
+    setStockQuantity(Number(promo.stockQuantity) > 0 ? Number(promo.stockQuantity) : '');
+    setBadgeText(promo.badgeText || '');
+    setAiCopyFeedback(null);
+    setActiveTab('create');
+  };
+
+  const handleCancelEditOffer = () => {
+    const returnTab = editingReturnTab;
+    resetOfferForm();
+    setActiveTab(returnTab);
+  };
+
   const handleSubmitNewOffer = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
 
     try {
       const cleanImageUrl = extractDirectImageUrl(imageUrl) || getCategoryFallbackImage(category);
+      const parsedOriginalPrice = Number(originalPrice) || 0;
+      const parsedPromoPrice = promoPrice !== '' && Number(promoPrice) > 0 ? Number(promoPrice) : 0;
 
-      await onAddPromotion({
+      const payload: Partial<PromotionItem> = {
         title,
         category,
         description: description || `Oferta imperdível no setor de ${category}!`,
-        originalPrice: Number(originalPrice) || 0,
-        promoPrice: Number(promoPrice) || 0,
-        unit,
+        originalPrice: parsedOriginalPrice,
+        promoPrice: parsedPromoPrice,
+        unit: unit || 'un',
         imageUrl: cleanImageUrl,
         isBanner,
-        isFlashDeal: true,
-        validUntil: new Date(Date.now() + 86400000 * 3).toISOString(),
+        isFlashDeal: parsedPromoPrice > 0,
         stockQuantity: Number(stockQuantity) || 0,
         badgeText,
         supermarketId: activeStoreId,
         supermarketName: activeStoreName
-      });
+      };
 
-      // Reset form
-      setTitle('');
-      setDescription('');
-      setOriginalPrice('');
-      setPromoPrice('');
-      setUnit('un');
-      setImageUrl('');
-      setIsBanner(false);
-      setStockQuantity('');
-      setBadgeText('');
-      setActiveTab('inventory');
+      if (editingPromoId && onUpdatePromotion) {
+        await onUpdatePromotion(editingPromoId, payload);
+        const returnTab = editingReturnTab;
+        resetOfferForm();
+        setActiveTab(returnTab);
+      } else {
+        await onAddPromotion({
+          ...payload,
+          validUntil: new Date(Date.now() + 86400000 * 3).toISOString()
+        });
+        resetOfferForm();
+        setActiveTab(payload.isBanner ? 'banner' : 'inventory');
+      }
     } catch (err) {
-      console.error('Error adding promotion:', err);
+      console.error('Error saving promotion:', err);
     } finally {
       setIsSubmitting(false);
     }
@@ -1702,16 +1747,31 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       {/* TAB 2: CREATE PROMOTION WITH AI COPYWRITER */}
       {activeTab === 'create' && (
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-800 pb-4 gap-3">
             <div>
               <h3 className="text-xl font-bold text-white flex items-center">
-                Cadastrar Nova Oferta no Encarte
-                <Flame className="w-5 h-5 text-red-500 ml-2" />
+                {editingPromoId ? 'Editar Banner / Oferta' : 'Cadastrar Nova Oferta no Encarte'}
+                {editingPromoId ? (
+                  <Edit3 className="w-5 h-5 text-amber-400 ml-2" />
+                ) : (
+                  <Flame className="w-5 h-5 text-red-500 ml-2" />
+                )}
               </h3>
               <p className="text-xs text-slate-400">
-                Os dados salvos aqui aparecem instantaneamente para todos os clientes online.
+                {editingPromoId
+                  ? 'Corrija os dados abaixo e clique em salvar para atualizar imediatamente no app.'
+                  : 'Os dados salvos aqui aparecem instantaneamente para todos os clientes online.'}
               </p>
             </div>
+            {editingPromoId && (
+              <button
+                type="button"
+                onClick={handleCancelEditOffer}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 transition-all cursor-pointer self-start sm:self-auto"
+              >
+                Cancelar Edição
+              </button>
+            )}
           </div>
 
           <form id="form-create-promotion" onSubmit={handleSubmitNewOffer} className="space-y-5">
@@ -1767,19 +1827,19 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                 />
               </div>
 
-              {/* Promotional Price */}
+              {/* Promotional Price (Optional) */}
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1">
-                  Preço Promocional (Por) R$ *
+                  Preço Promocional (Por) R$ <span className="text-slate-500 font-medium">(Opcional)</span>
                 </label>
                 <input
                   type="number"
                   step="0.01"
-                  required
-                  placeholder="0.00"
+                  min="0"
+                  placeholder="Deixe vazio se não houver promoção"
                   value={promoPrice}
                   onChange={(e) => setPromoPrice(e.target.value === '' ? '' : parseFloat(e.target.value))}
-                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-sky-500"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
                 />
               </div>
 
@@ -1994,14 +2054,33 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
 
             </div>
 
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-black py-3.5 rounded-xl shadow-xl transition-all flex items-center justify-center space-x-2 active:scale-95 disabled:opacity-50"
-            >
-              <Plus className="w-5 h-5" />
-              <span>{isSubmitting ? 'Publicando...' : 'Publicar Oferta em Tempo Real no App'}</span>
-            </button>
+            <div className="flex flex-col sm:flex-row gap-3">
+              {editingPromoId && (
+                <button
+                  type="button"
+                  onClick={handleCancelEditOffer}
+                  className="sm:w-48 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold py-3.5 rounded-xl border border-slate-700 transition-all cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={`flex-1 font-black py-3.5 rounded-xl shadow-xl transition-all flex items-center justify-center space-x-2 active:scale-95 disabled:opacity-50 cursor-pointer ${
+                  editingPromoId
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950'
+                    : 'bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white'
+                }`}
+              >
+                {editingPromoId ? <Save className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
+                <span>
+                  {isSubmitting
+                    ? (editingPromoId ? 'Salvando...' : 'Publicando...')
+                    : (editingPromoId ? 'Salvar Alterações' : 'Publicar Oferta em Tempo Real no App')}
+                </span>
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -2048,41 +2127,67 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {uniquePromotions.map((promo) => (
+              {uniquePromotions.map((promo) => {
+                const hasPromo = Number(promo.promoPrice) > 0;
+                const effectivePrice = hasPromo ? Number(promo.promoPrice) : Number(promo.originalPrice || 0);
+                return (
                 <div
                   key={promo.id}
-                  className={`p-4 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
+                  className={`p-4 rounded-2xl border transition-all flex flex-col gap-3 ${
                     promo.isBanner
                       ? 'bg-slate-950 border-amber-500/50 shadow-amber-500/10 shadow-lg'
-                      : 'bg-slate-950/60 border-slate-800 opacity-70 hover:opacity-100'
+                      : 'bg-slate-950/60 border-slate-800 opacity-80 hover:opacity-100'
                   }`}
                 >
-                  <img
-                    src={promo.imageUrl}
-                    alt={promo.title}
-                    referrerPolicy="no-referrer"
-                    onError={(e) => { e.currentTarget.src = getCategoryFallbackImage(promo.category); }}
-                    className="w-14 h-14 rounded-xl object-cover bg-slate-900 border border-slate-800 shrink-0"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <h4 className="font-bold text-xs text-white truncate">{promo.title}</h4>
-                    <span className="text-emerald-400 font-extrabold text-xs">
-                      R$ {promo.promoPrice.toFixed(2)}
-                    </span>
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={promo.imageUrl}
+                      alt={promo.title}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => { e.currentTarget.src = getCategoryFallbackImage(promo.category); }}
+                      className="w-14 h-14 rounded-xl object-cover bg-slate-900 border border-slate-800 shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <h4 className="font-bold text-xs text-white truncate">{promo.title}</h4>
+                      <div className="flex items-baseline gap-1.5 flex-wrap">
+                        <span className="text-emerald-400 font-extrabold text-xs">
+                          R$ {effectivePrice.toFixed(2)}
+                        </span>
+                        {hasPromo && Number(promo.originalPrice) > Number(promo.promoPrice) && (
+                          <span className="text-[10px] text-slate-500 line-through">
+                            R$ {Number(promo.originalPrice).toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
-                  <button
-                    onClick={() => onToggleBanner(promo.id)}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-                      promo.isBanner
-                        ? 'bg-amber-400 text-slate-950 font-black'
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    }`}
-                  >
-                    {promo.isBanner ? '⭐ Destacado' : '+ Destacar'}
-                  </button>
+                  <div className="flex items-center gap-2 pt-1 border-t border-slate-800/80">
+                    {onUpdatePromotion && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditOffer(promo, 'banner')}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-sky-600 text-slate-200 hover:text-white border border-slate-700 hover:border-sky-500 transition-all cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onToggleBanner(promo.id)}
+                      className={`flex-1 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        promo.isBanner
+                          ? 'bg-amber-400 text-slate-950 font-black'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {promo.isBanner ? '⭐ Destacado' : '+ Destacar'}
+                    </button>
+                  </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -2137,8 +2242,16 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                     </td>
                     <td className="p-3 font-semibold uppercase text-sky-400">{p.category}</td>
                     <td className="p-3">
-                      <span className="line-through text-slate-500 block">R$ {p.originalPrice.toFixed(2)}</span>
-                      <span className="text-emerald-400 font-bold">R$ {p.promoPrice.toFixed(2)}</span>
+                      {Number(p.promoPrice) > 0 ? (
+                        <>
+                          {Number(p.originalPrice) > Number(p.promoPrice) && (
+                            <span className="line-through text-slate-500 block">R$ {Number(p.originalPrice).toFixed(2)}</span>
+                          )}
+                          <span className="text-emerald-400 font-bold">R$ {Number(p.promoPrice).toFixed(2)}</span>
+                        </>
+                      ) : (
+                        <span className="text-emerald-400 font-bold">R$ {Number(p.originalPrice || 0).toFixed(2)}</span>
+                      )}
                     </td>
                     <td className="p-3">
                       {p.isBanner ? (
@@ -2150,10 +2263,21 @@ export const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                       )}
                     </td>
                     <td className="p-3 font-bold">{p.stockQuantity} un</td>
-                    <td className="p-3 text-right space-x-2">
+                    <td className="p-3 text-right space-x-2 whitespace-nowrap">
+                      {onUpdatePromotion && (
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditOffer(p, 'inventory')}
+                          className="p-1.5 text-sky-400 hover:text-white hover:bg-sky-500/20 rounded-lg transition-colors cursor-pointer"
+                          title="Editar Oferta / Banner"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                      )}
                       <button
+                        type="button"
                         onClick={() => onDeletePromotion(p.id)}
-                        className="p-1.5 text-red-400 hover:text-white hover:bg-red-500/20 rounded-lg transition-colors"
+                        className="p-1.5 text-red-400 hover:text-white hover:bg-red-500/20 rounded-lg transition-colors cursor-pointer"
                         title="Excluir Oferta"
                       >
                         <Trash2 className="w-4 h-4" />

@@ -122,13 +122,15 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
       return matchesSupermarket && matchesCategory && matchesSearch;
     }).sort((a, b) => {
       const origA = Number(a.originalPrice || 0);
-      const promA = Number(a.promoPrice || 0);
+      const hasPromoA = Number(a.promoPrice || 0) > 0;
+      const promA = hasPromoA ? Number(a.promoPrice) : origA;
       const origB = Number(b.originalPrice || 0);
-      const promB = Number(b.promoPrice || 0);
+      const hasPromoB = Number(b.promoPrice || 0) > 0;
+      const promB = hasPromoB ? Number(b.promoPrice) : origB;
 
       if (sortBy === 'discount') {
-        const discountA = origA > 0 ? (origA - promA) / origA : 0;
-        const discountB = origB > 0 ? (origB - promB) / origB : 0;
+        const discountA = hasPromoA && origA > promA ? (origA - promA) / origA : 0;
+        const discountB = hasPromoB && origB > promB ? (origB - promB) / origB : 0;
         return discountB - discountA;
       }
       if (sortBy === 'price-asc') return promA - promB;
@@ -559,9 +561,10 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
             <AnimatePresence mode="wait">
               {currentPageItems.map((promo) => {
                 const origPrice = Number(promo.originalPrice || 0);
-                const promPrice = Number(promo.promoPrice || 0);
-                const discountPct = origPrice > promPrice && origPrice > 0
-                  ? Math.round(((origPrice - promPrice) / origPrice) * 100)
+                const hasPromo = Number(promo.promoPrice || 0) > 0;
+                const effectivePrice = hasPromo ? Number(promo.promoPrice) : origPrice;
+                const discountPct = hasPromo && origPrice > effectivePrice && origPrice > 0
+                  ? Math.round(((origPrice - effectivePrice) / origPrice) * 100)
                   : 0;
                 const countInCart = cartQuantities[promo.id] || 0;
 
@@ -574,10 +577,12 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
                     className="bg-slate-950 border-2 border-slate-800 hover:border-sky-500/50 rounded-2xl p-4 flex gap-4 relative overflow-hidden group shadow-lg"
                   >
                     {/* Discount Badge Ribbon */}
-                    <div className="absolute top-2 right-2 bg-red-500 text-white font-black text-[11px] px-2.5 py-1 rounded-lg shadow-md flex items-center">
-                      <Zap className="w-3 h-3 mr-0.5 fill-current" />
-                      -{discountPct}%
-                    </div>
+                    {discountPct > 0 && (
+                      <div className="absolute top-2 right-2 bg-red-500 text-white font-black text-[11px] px-2.5 py-1 rounded-lg shadow-md flex items-center">
+                        <Zap className="w-3 h-3 mr-0.5 fill-current" />
+                        -{discountPct}%
+                      </div>
+                    )}
 
                     {/* Image */}
                     <div className="w-28 h-28 sm:w-32 sm:h-32 rounded-xl overflow-hidden bg-slate-900 border border-slate-800 shrink-0 relative">
@@ -614,11 +619,13 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
                       {/* Prices & Button */}
                       <div className="mt-2 flex items-center justify-between">
                         <div>
-                          <span className="text-xs text-slate-400 line-through block">
-                            R$ {origPrice.toFixed(2)}
-                          </span>
+                          {hasPromo && origPrice > effectivePrice && (
+                            <span className="text-xs text-slate-400 line-through block">
+                              R$ {origPrice.toFixed(2)}
+                            </span>
+                          )}
                           <span className="text-lg font-black text-emerald-400">
-                            R$ {promPrice.toFixed(2)}
+                            R$ {effectivePrice.toFixed(2)}
                             <span className="text-[10px] text-slate-400 font-normal">/{promo.unit || 'un'}</span>
                           </span>
                         </div>
@@ -655,9 +662,12 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-5">
           <AnimatePresence>
             {filteredPromotions.map((promo) => {
-              const discountPct = Math.round(
-                ((promo.originalPrice - promo.promoPrice) / promo.originalPrice) * 100
-              );
+              const origPrice = Number(promo.originalPrice || 0);
+              const hasPromo = Number(promo.promoPrice || 0) > 0;
+              const effectivePrice = hasPromo ? Number(promo.promoPrice) : origPrice;
+              const discountPct = hasPromo && origPrice > effectivePrice && origPrice > 0
+                ? Math.round(((origPrice - effectivePrice) / origPrice) * 100)
+                : 0;
               const countInCart = cartQuantities[promo.id] || 0;
 
               return (
@@ -683,10 +693,12 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
                     />
 
                     {/* Discount Badge */}
-                    <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 bg-red-500 text-white text-[10px] sm:text-xs font-black px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg sm:rounded-xl shadow-lg flex items-center">
-                      <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 mr-0.5" />
-                      -{discountPct}%
-                    </div>
+                    {discountPct > 0 && (
+                      <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 bg-red-500 text-white text-[10px] sm:text-xs font-black px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg sm:rounded-xl shadow-lg flex items-center">
+                        <Flame className="w-3 h-3 sm:w-3.5 sm:h-3.5 mr-0.5" />
+                        -{discountPct}%
+                      </div>
+                    )}
 
                     {/* Badge Text if any */}
                     {promo.badgeText && (
@@ -720,12 +732,14 @@ export const DigitalEncarteViewer: React.FC<DigitalEncarteViewerProps> = ({
                     {/* Price & Action */}
                     <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
                       <div>
-                        <span className="text-[11px] sm:text-xs text-slate-400 line-through block">
-                          R$ {promo.originalPrice.toFixed(2)}
-                        </span>
+                        {hasPromo && origPrice > effectivePrice && (
+                          <span className="text-[11px] sm:text-xs text-slate-400 line-through block">
+                            R$ {origPrice.toFixed(2)}
+                          </span>
+                        )}
                         <div className="flex items-baseline space-x-0.5 sm:space-x-1">
                           <span className="text-base sm:text-xl font-black text-emerald-400">
-                            R$ {promo.promoPrice.toFixed(2)}
+                            R$ {effectivePrice.toFixed(2)}
                           </span>
                           <span className="text-[10px] sm:text-xs text-slate-400">/{promo.unit}</span>
                         </div>
